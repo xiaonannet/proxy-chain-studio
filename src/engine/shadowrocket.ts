@@ -11,7 +11,7 @@ interface Section {
 }
 
 // Preserve unknown sections, comments, and original order. Only regenerate our own blocks.
-function parseSections(source: string) {
+export function parseSections(source: string) {
   const preamble: Section = { heading: '', lines: [] }
   const sections = new Map([['', preamble]])
   let section = preamble
@@ -44,7 +44,7 @@ function parseSections(source: string) {
   return sections
 }
 
-function checkNodeName(name: string) {
+export function checkNodeName(name: string) {
   const reserved = /^(?:direct|proxy|reject(?:-.*)?|tailscale|pcs-relay|pcs-exit)$/i
   if (!name.trim() || name.trim() !== name || /[,;#=\r\n\u2028\u2029]/.test(name) || reserved.test(name)) {
     throw new Error('请使用唯一的小火箭节点备注，避开内置策略名、换行及 , ; # = 等分隔符。')

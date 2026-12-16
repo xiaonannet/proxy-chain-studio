@@ -2,6 +2,7 @@ import { parse, stringify } from 'yaml'
 import type { Plan } from './model'
 
 type Entry = Record<string, unknown>
+type RelayFilter = Pick<Plan, 'relayNames' | 'providerNames'> & { exit: Pick<Plan['exit'], 'server'> }
 type Stamp = {
   prefix: string
   policy: Record<string, unknown>
@@ -12,7 +13,7 @@ type Stamp = {
 
 // These two functions are also emitted by vergeScript. Keep their runtime
 // dependencies local or pass them as explicit arguments.
-function selectRelays(plan: Plan, proxies: Entry[], providers: Entry) {
+function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
   const excluded = '剩余|到期|过期|過期|官网|官網|套餐|流量|重置|订阅|訂閱|traffic|expire|reset in'
   const statusName = new RegExp(excluded, 'i')
   const protocols = new Set([
@@ -297,7 +298,7 @@ export function vergeScript(plan: Plan): string {
   ].join('\n')
 }
 
-function parseConfig(original: string): Entry {
+export function parseConfig(original: string): Entry {
   let source: unknown
   try {
     source = original.trim() ? parse(original, { merge: true, maxAliasCount: 100 }) : {}
@@ -310,11 +311,11 @@ function parseConfig(original: string): Entry {
   return source as Entry
 }
 
-export function mihomoCandidates(plan: Plan, original: string) {
-  const config = parseConfig(original)
+export function mihomoCandidates(plan: RelayFilter, original: string | Entry) {
+  const config = typeof original === 'string' ? parseConfig(original) : original
   const stamp = config['x-proxy-chain-studio'] as Stamp | undefined
   const proxies = Array.isArray(config.proxies) ? config.proxies.filter(Boolean) : []
-  const providers = (config['proxy-providers'] || {}) as Entry
+  const providers = { ...(config['proxy-providers'] as Entry | undefined) }
   if (stamp) {
     delete providers[stamp.prefix + '落地节点']
     for (const name of stamp.sources || []) delete providers[name]
