@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest'
+import { matchRoute, parseProxyUrl, validatePlan } from '../src/engine/inputs'
+import type { Plan } from '../src/engine/model'
+
+const plan: Plan = {
+  exit: { name: '住宅 A', type: 'socks5', server: 'exit.test', port: 1080, username: '', password: '' },
+  relayMode: 'auto', manualNode: '', relayNames: ['东京', '香港'], providerNames: [],
+  aiDomains: ['ai.test'], intranetDomains: ['lan.test'],
+  intranetCidrs: ['10.0.0.0/8', 'fc00::/7', 'fe80::/10', '::1/128'],
+  aiDns: 'https://1.1.1.1/dns-query', intranetDns: 'system',
+}
+
+describe('imported plans', () => {
+  it('copies only known fields, normalizes URLs and suffixes and removes duplicates', () => {
+    const actual = validatePlan({
+      ...plan, extra: 'discard', exit: { ...plan.exit, port: '1080', extra: 'discard' },
+      aiDomains: ['*.AI.test', '+.ai.test.', 'https://ai.test:8443/path', '例子.测试'],
+      relayNames: ['东京', '东京', '香港'],
+    }, 'mihomo')
+    expect(actual).toEqual({ ...plan, aiDomains: ['ai.test', 'xn--fsqu00a.xn--0zwm56d'] })
+  })
+
+  it('uses only the on-device alias for Shadowrocket', () => {
+    const result = validatePlan({ ...plan, exit: { name: '设备落地', password: 'private' } }, 'shadowrocket')
+    expect(result.exit).toEqual({ name: '设备落地', type: 'socks5', server: '', port: 0, username: '', password: '' })
+  })
+
+  it.each([
+    null, 'wrong', [], {}, { ...plan, aiDomains: [] }, { ...plan, relayMode: 'direct' },
+    { ...plan, aiDomains: ['127.0.0.1'] }, { ...plan, aiDomains: ['https://[::1]/'] },
+    { ...plan, aiDomains: ['bad.test,DIRECT'] }, { ...plan, aiDomains: 'test' },
+    { ...plan, relayNames: ['hk\n[Rule]'] }, { ...plan, manualNode: 'test, DIRECT' },
+    { ...plan, relayNames: ['DIRECT'] },
+    { ...plan, providerNames: ['\u0000x'] }, { ...plan, aiDns: 'http://doh.test' },
+    { ...plan, aiDns: 'https://doh.test/#DIRECT' }, { ...plan, aiDns: 'https://user:pass@doh.test' },
+    { ...plan, aiDns: 'https://doh.test\n' }, { ...plan, intranetDns: '8.8.8.8#DIRECT' },
+    { ...plan, intranetDns: 'dns.test' }, { ...plan, intranetDomains: [null] },
+  ])('rejects malformed or injectable plan #%#', value => {
+    expect(() => validatePlan(value, 'verge')).toThrow()
+  })
+
+  it.each(['ai.test', 'sub.ai.test', '+.test'])('detects conflicting policies on %s', domain => {
+    expect(() => validatePlan({ ...plan, intranetDomains: [domain] }, 'verge')).toThrow(/重叠/)
+  })
+
+  it.each([
+    { type: 'ssh' }, { name: 'A,B' }, { server: '[::1]:80' }, { server: 'user@host.test' },
+    { server: '0x7f000001' }, { server: '127.1' }, { server: '192.168.01.1' },
+    { port: 0 }, { port: 65536 }, { port: '1e2' }, { port: true }, { username: 'one' }, { password: 'one' },
+  ])('rejects invalid endpoint #%#', override => {
+    expect(() => validatePlan({ ...plan, exit: { ...plan.exit, ...override } }, 'verge')).toThrow()
+  })
+
+  it.each([
+    '10.0.0.0/7', '127.0.0.0/0', '172.15.0.0/16', '172.32.0.0/16', '192.168.0.0/15',
+    '100.64.0.0/10', '10.5.0.0/8', '10.0.0.0/33', 'fe80::/9', 'fc00::/6', '::1/127',
+    '2001:db8::/32', 'fd12::/129', '::ffff:192.168.1.1/128', 'not-an-ip/16',
+  ])('disallows misaligned, invalid or non-private networks %s', cidr => {
+    expect(() => validatePlan({ ...plan, intranetCidrs: [cidr] }, 'verge')).toThrow()
+  })
+})
+
+describe('node links', () => {
+  it('decodes authentication and IPv6 endpoints, including a custom alias', () => {
+    expect(parseProxyUrl('socks5://a%40b:p%3Aa%2Fs@[2001:db8::01]:65535#%E6%B5%8B%E8%AF%95')).toEqual({
+      type: 'socks5', username: 'a@b', password: 'p:a/s', server: '2001:db8::1', port: 65535, name: '测试',
+    })
+    expect(parseProxyUrl('https://exit.test/')).toMatchObject({ name: 'exit.test', port: 443, type: 'https' })
+    expect(parseProxyUrl('http://exit.test:1')).toMatchObject({ port: 1 })
+  })
+  it.each([
+    'socks5://only-user@exit.test', 'ftp://exit.test', 'http://bad:pass@exit.test/path',
+    'http://a:%00@exit.test', 'https://bad:pass@exit.test:0', 'http://u:%zz@exit.test',
+    'https://exit.test#%0Asection',
+  ])('fails without including user input in the error #%#', text => {
+    expect(() => parseProxyUrl(text)).toThrow(/^[^:]*[\u4e00-\u9fff]/)
+    expect(() => parseProxyUrl(text)).not.toThrow('pass@')
+  })
+})
+
+describe('route previews', () => {
+  it('normalizes custom rules even when no landing server has been entered', () => {
+    const draft = { ...plan, exit: { ...plan.exit, server: '' }, aiDomains: ['+.EXAMPLE.com'] }
+    expect(matchRoute('example.com', draft)).toBe('exit')
+    expect(matchRoute('api.example.com', draft)).toBe('exit')
+  })
+
+  it.each([
+    ['https://a.b.AI.test/path', 'exit'], ['ai.test.', 'exit'], ['unrelated-ai.test', 'original'],
+    ['b.lan.test', 'direct'], ['10.255.255.255', 'direct'], ['11.0.0.0', 'original'],
+    ['https://[fdff:ffff::1]:443/', 'direct'], ['febf::fff', 'direct'], ['fec0::', 'original'],
+    ['::1', 'direct'], ['::2', 'original'], ['[2001:db8::1]', 'original'],
+  ])('matches %s', (text, expected) => {
+    expect(matchRoute(text, plan)).toBe(expected)
+  })
+  it.each(['', 'bad input', 'ftp://ai.test', '::::', '300.0.0.1', 'https://user:pass@ai.test'])(
+    'rejects invalid preview input %s', text => expect(() => matchRoute(text, plan)).toThrow()
+  )
+})
