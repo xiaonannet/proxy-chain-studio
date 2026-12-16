@@ -76,4 +76,19 @@ describe('guided configuration', () => {
     expect(checkSource('mihomo', 'unrelated: ok').error).toBeTruthy()
     expect(checkSource('shadowrocket', 'proxies: []').error).toBeTruthy()
   })
+
+  it('includes the IP probe only on request and limits it to the selected workspace', () => {
+    newWorkspace('sample')
+    for (const target of ['verge', 'mihomo', 'shadowrocket'] as const) {
+      active.value.client = target
+      expect(generate().text).not.toContain('api64.ipify.org')
+      active.value.testEgress = true
+      expect(generate().text).toContain('api64.ipify.org')
+      expect(routeSummary.value?.aiDomains).toContain('api64.ipify.org')
+      active.value.testEgress = false
+    }
+    active.value.testEgress = true
+    current.value = 0
+    expect(active.value.testEgress).toBe(false)
+  })
 })

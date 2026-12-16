@@ -70,6 +70,10 @@ watchPostEffect(() => {
         <span v-for="domain in protectedDomains" :key="domain">{{ domain }}</span>
       </div>
     </div>
+    <label class="test-route">
+      <input type="checkbox" v-model="active.testEgress">
+      <span>使用固定出口核对 IP <small>将 api64.ipify.org 加入保护域名，导入配置后可在测试中心核对。</small></span>
+    </label>
     <div class="advanced">
       <details ref="lan">
         <summary>
@@ -122,6 +126,9 @@ watchPostEffect(() => {
 
 <style scoped>
 .routing { container-type: inline-size; min-width: 0 }
+.test-route { flex-direction: row; align-items: start; gap: 9px; cursor: pointer }
+.test-route input { width: 16px; height: 16px; accent-color: var(--accent); margin: 2px 0; flex-shrink: 0 }
+.test-route small { font-weight: 400; margin-left: 4px; font-size: 12px }
 .presets, .custom { flex-wrap: wrap }
 .presets small { margin-left: 6px; font-weight: 450; font-size: 12px }
 .tile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px }

@@ -94,7 +94,6 @@ main.frame { padding: 30px 0 52px }
 .page-heading { margin-bottom: 19px }
 .actions { gap: 12px }
 .inspect { min-height: 39px }
-.mobile-test { display: none }
 .card { min-width: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 26px; box-shadow: var(--shadow) }
 .steps {
   display: flex; align-items: center; justify-content: space-between; gap: 18px;
@@ -156,7 +155,7 @@ input::placeholder, textarea::placeholder { color: #929db0 }
 .label { display: flex; flex-direction: column; flex: 1; gap: 2px }
 .label small { font-size: 12px }
 dialog { margin: auto; background: transparent; color: var(--ink); border: 0; padding: 0; width: min(540px, 95vw); max-width: none; max-height: 94dvh; border-radius: 18px; box-shadow: 0 30px 80px #101a3c32 }
-dialog.wide { width: min(610px, 95vw) }
+dialog.wide { width: min(682px, 95vw) }
 dialog::backdrop { background: #10183266; backdrop-filter: blur(3px) }
 .sheet { display: flex; flex-direction: column; max-height: 94dvh; background: var(--surface) }
 .sheet header { padding: 17px 20px 17px 26px; border-bottom: 1px solid var(--border) }
@@ -188,8 +187,6 @@ ol.note { padding-left: 34px }
   .editor { padding: 23px 22px 0 }
 }
 @media (max-width: 900px) {
-  .mobile-test { display: flex }
-  .new-plan { display: none }
   .layout { grid-template-columns: 1fr }
   .live { grid-row: 1; position: static }
   .preview-toggle { display: flex; padding: 10px 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); width: 100%; color: var(--secondary); font-size: 13px }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Check, ChevronDown, ChevronRight, Globe2, Laptop, LockKeyhole, Network, Puzzle,
-  Router, SearchCheck, ShieldCheck, Smartphone, Waypoints } from 'lucide-vue-next'
-import { active, client, clients, modes, original, panel, plan, rocket } from '../studio'
+  Router, ShieldCheck, Smartphone, Waypoints } from 'lucide-vue-next'
+import { active, client, clients, modes, original, plan, rocket } from '../studio'
 import { relayMissing, routeSummary, selectedRelays, sourceInfo, stepErrors } from '../progress'
 import { serviceIcons } from '../serviceIcons'
 
@@ -10,6 +10,7 @@ defineProps<{ step: number }>()
 defineEmits<{ jump: [index: number, section?: 'intranet'] }>()
 
 const hasSource = computed(() => !!original.value.trim())
+const validated = computed(() => stepErrors.value.slice(0, 4).filter(error => !error).length)
 const sourceDetail = computed(() => {
   if (sourceInfo.value.error) return hasSource.value ? '请检查原配置' : '待导入 YAML'
   if (!hasSource.value) return rocket.value ? '新建配置' : '读取客户端当前订阅'
@@ -104,7 +105,12 @@ const defaultRoute = computed(() => {
         <small v-else>检查规则</small>
       </button>
       <button type="button" @click="$emit('jump', 0)"><Globe2/>其他流量<small>{{ defaultRoute }}</small></button>
-      <button type="button" class="btn" @click="panel = 'detector'"><SearchCheck/>规则检测</button>
+      <div class="readiness">
+        <div class="line"><b>配置完整度</b><span>{{ validated }} / 4</span></div>
+        <div class="meter" role="progressbar" aria-label="配置完整度" aria-valuemin="0" :aria-valuenow="validated" aria-valuemax="4">
+          <span v-for="i in 4" :key="i" :class="{ completed: i <= validated }"></span>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -159,5 +165,8 @@ const defaultRoute = computed(() => {
 .routes button:not(.btn):hover { color: var(--action) }
 .routes small { margin-left: auto; text-align: right }
 .routes svg { width: 17px; height: 17px }
-.routes .btn { margin-top: 11px }
+.readiness { margin-top: 10px; font-size: 12px; color: var(--muted) }
+.meter { display: flex; gap: 5px; margin-top: 7px }
+.meter span { border-radius: 6px; background: var(--border); height: 5px; flex: 1 }
+.meter .completed { background: var(--teal) }
 </style>

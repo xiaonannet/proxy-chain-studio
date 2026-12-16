@@ -1,5 +1,6 @@
 import { computed, reactive, ref, toRaw } from 'vue'
 import { validatePlan } from './engine/inputs'
+import { egressHost } from './engine/egress'
 import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
 import type { Client, Plan } from './engine/model'
 import { shadowrocketConf } from './engine/shadowrocket'
@@ -33,7 +34,7 @@ export const lanRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
 export function blankWorkspace(name: string) {
   return {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
-    step: 0, visited: [] as number[], sample: false, sampleOrigin: 0,
+    step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: false,
     selected: services.slice(0, 3).map(service => service.name),
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
     plan: {
@@ -58,6 +59,7 @@ export const lines = (value: string) => [...new Set(value.split(/[\n,，]+/).map
 export const plan = computed<Plan>(() => {
   const w = active.value
   const domains = services.filter(s => w.selected.includes(s.name)).flatMap(s => s.domains)
+  if (w.testEgress) domains.push(egressHost)
   const shared = {
     ...w.plan,
     aiDomains: [...new Set([...domains, ...splitList(w.customDomains)])],
@@ -71,7 +73,7 @@ export const plan = computed<Plan>(() => {
   }
 })
 
-export type Panel = 'detector' | 'export' | 'guide' | 'plans' | 'privacy'
+export type Panel = 'testing' | 'export' | 'guide' | 'plans' | 'privacy'
 export const panel = ref<Panel>()
 export const notice = ref('')
 let noticeTimer: ReturnType<typeof setTimeout>

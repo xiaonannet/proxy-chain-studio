@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
 import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, Boxes, Check, ChevronDown, CircleHelp,
-  FolderOpen, Github, Moon, Plus, SearchCheck, ShieldCheck, Sun, Waypoints } from 'lucide-vue-next'
+  FolderOpen, Github, Moon, Activity, ShieldCheck, Sun, Waypoints } from 'lucide-vue-next'
 import { active, current, newWorkspace, notice, panel, rocket, original, plan } from './studio'
 import { step, steps, stepErrors, goTo, missingStep, exportStep, relayMissing } from './progress'
 import FlowMap from './components/FlowMap.vue'
@@ -11,6 +11,7 @@ import ExitForm from './components/ExitForm.vue'
 import ServiceList from './components/ServiceList.vue'
 import EditPanel from './components/EditPanel.vue'
 import ExportPanel from './components/ExportPanel.vue'
+import TestCenter from './components/TestCenter.vue'
 
 const dark = ref(false)
 const incoming = ref(0)
@@ -44,7 +45,7 @@ function focusHeading() {
 }
 function jump(index: number, section?: 'intranet') {
   if (sourceBusy.value || index < 0 || index > exportStep) return
-  if (exitBusy.value && index > step.value) return
+  if (exitBusy.value && index >= step.value) return
   const blocked = index === exportStep && missingStep.value !== -1
   goTo(index)
   exitBusy.value = false
@@ -106,8 +107,7 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
         <h1>创建代理链</h1>
         <div class="actions">
           <button class="plain sample" @click="newWorkspace('sample')"><Boxes/>载入示例</button>
-          <button class="btn inspect new-plan" @click="newWorkspace('blank')"><Plus/>新建方案</button>
-          <button class="btn inspect mobile-test" @click="panel = 'detector'"><SearchCheck/>规则检测</button>
+          <button class="btn inspect" @click="panel = 'testing'"><Activity/>测试中心</button>
         </div>
       </div>
       <nav class="steps" aria-label="配置步骤">
@@ -164,7 +164,8 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
       </div>
     </main>
     <ExportPanel v-if="panel === 'export'" :key="incoming"/>
-    <EditPanel v-else-if="panel" :key="panel"/>
+    <TestCenter v-else-if="panel === 'testing'" :busy="sourceBusy || exitBusy" @jump="jump"/>
+    <EditPanel v-else-if="panel" :key="panel" :section="panel"/>
     <div v-if="notice" role="status" class="toast">{{ notice }}</div>
   </div>
 </template>
