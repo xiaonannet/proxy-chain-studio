@@ -1,2 +1,40 @@
-# proxy-chain-studio
-ProxyChain Studio — 开源跨平台链式代理配置工作台，支持可视化代理链编排、智能节点选择、固定出口、故障保护、DNS 分流及多客户端配置生成，兼容 Clash Verge、Shadowrocket、Surge、Stash、Loon、sing-box 等主流客户端。
+<div align="center">
+
+<img src="public/mark.svg" width="64" alt="">
+
+# ProxyChain Studio
+
+**在浏览器里选中转、固定落地节点，为指定域名生成链式代理配置。**
+
+[打开工作台](https://xiaonannet.github.io/proxy-chain-studio/) · [开发分支](https://github.com/xiaonannet/proxy-chain-studio/tree/develop) · [反馈问题](https://github.com/xiaonannet/proxy-chain-studio/issues)
+
+[![CI](https://github.com/xiaonannet/proxy-chain-studio/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/xiaonannet/proxy-chain-studio/actions/workflows/ci.yml)
+[![MIT](https://img.shields.io/badge/License-MIT-05a58b.svg)](LICENSE)
+
+</div>
+
+选中服务或添加域名，指定一个 SOCKS5、HTTP 或 HTTPS 落地节点。中转支持手动选择、自动优选和故障切换。内网可指定直连网段与 DNS，其他流量沿用原配置的分流规则。
+
+## 快速使用
+
+先点 **载入示例** 试用「规则检测」。示例使用保留地址，只用于演示。实际使用时切回默认方案，选择客户端，填写落地信息和保护域名，再点 **生成配置**。
+
+| 客户端 | 导入方式 |
+| --- | --- |
+| Clash Verge Rev | 复制 JS 到「订阅 → 全局扩展脚本」。脚本从当前订阅读取中转节点。 |
+| Mihomo | 导入原始 YAML，选择中转范围，下载合并后的 YAML。在 `PCS · 中转选择` 切换策略。 |
+| Shadowrocket（实验性） | 填写首页节点备注，可合并原 .conf。导入后将落地节点的「代理通过」绑定到 `PCS-Relay`，关闭全局回退，确认后把 `PCS-Exit` 从 REJECT 切到落地节点。 |
+
+**扫码传输** 将压缩后的配置或脚本参数放进链接片段。用手机相机扫码，在接收页下载或分享给客户端。较大的 YAML 或 .conf 可使用自己的 HTTPS 文件直链生成客户端唤起码。
+
+## 使用边界
+
+- 开启客户端规则模式。对客户端接管且命中的保护域名，UDP 拒绝，TCP 仅走指定落地。没有可用中转或落地连接失败时访问受阻。供应商轮换公网 IP 需另行核验。
+- Mihomo 以 v1.19.35 校验。HTTP 提供器为隔离中转筛选可能额外拉取一次。小火箭的绑定和断链行为需在设备上复核。
+- 方案在当前页面内存中处理，刷新即清空。文件、二维码和剪贴板可能包含凭据，仅在可信设备间传递。提交问题前请脱敏。
+
+## 本地开发
+
+使用 Node.js 22.21+ 与 pnpm 10。执行 `pnpm install --frozen-lockfile` 和 `pnpm dev` 启动。运行 `pnpm check`、`pnpm test`、`pnpm build` 验证并生成静态目录 `dist/`。
+
+`develop` 推送通过 CI 后自动部署 GitHub Pages。位于 `main` 历史且匹配项目版本的 `vX.Y.Z` 标签触发 Web 压缩包和 SHA-256 校验文件发布。

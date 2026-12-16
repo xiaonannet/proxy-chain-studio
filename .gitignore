@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+*.local
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.conf
+*.local.yaml
+*.local.yml
+*.tsbuildinfo
