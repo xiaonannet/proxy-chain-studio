@@ -144,7 +144,7 @@ function localDns(value: string) {
   return ip
 }
 
-function exitNode(input: unknown, client: Client): Plan['exit'] {
+export function exitNode(input: unknown, client: Client): Plan['exit'] {
   const node = record(input)
   const name = nodeName(field(node.name, '落地名称').trim())
   if (client === 'shadowrocket') {
@@ -164,7 +164,7 @@ function hasSuffix(name: string, domains: Set<string>) {
   return labels.some((_, index) => domains.has(labels.slice(index).join('.')))
 }
 
-function routes(data: Record<string, unknown>) {
+export function routes(data: Record<string, unknown>) {
   const aiDomains = list(data.aiDomains, '保护域名', domain)
   const intranetDomains = list(data.intranetDomains, '内网域名', domain)
   const intranetCidrs = list(data.intranetCidrs, '内网网段', privateCidr)
@@ -176,10 +176,7 @@ function routes(data: Record<string, unknown>) {
   return { aiDomains, intranetDomains, intranetCidrs }
 }
 
-// Rebuild the entire plan from known fields, including when decoding a QR payload.
-export function validatePlan(input: unknown, client: Client): Plan {
-  const data = record(input)
-  const exit = exitNode(data.exit, client)
+export function validateRelays(data: Record<string, unknown>) {
   const relayMode = data.relayMode
   if (relayMode !== 'auto' && relayMode !== 'fallback' && relayMode !== 'manual') {
     throw new Error('请选择有效的中转模式。')
@@ -187,14 +184,23 @@ export function validatePlan(input: unknown, client: Client): Plan {
   const manual = field(data.manualNode, '手动中转节点').trim()
   const relayNames = list(data.relayNames, '中转节点', nodeName)
   const providerNames = list(data.providerNames, '节点提供器', selector)
+  return { relayMode: relayMode as Plan['relayMode'], relayNames, providerNames, manualNode: manual ? nodeName(manual) : '' }
+}
+
+export function validateRouting(data: Record<string, unknown>) {
   const rules = routes(data)
   if (!rules.aiDomains.length) throw new Error('请至少选择一个服务或添加一个需要保护的域名。')
   return {
-    exit, relayMode, relayNames, providerNames, ...rules,
-    manualNode: manual ? nodeName(manual) : '',
+    ...rules,
     aiDns: doh(field(data.aiDns, 'AI DNS').trim()),
     intranetDns: localDns(field(data.intranetDns, '内网 DNS').trim()),
   }
+}
+
+// Rebuild the entire plan from known fields, including when decoding a QR payload.
+export function validatePlan(input: unknown, client: Client): Plan {
+  const data = record(input)
+  return { exit: exitNode(data.exit, client), ...validateRelays(data), ...validateRouting(data) }
 }
 
 export function parseProxyUrl(text: string): Plan['exit'] {

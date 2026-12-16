@@ -1,6 +1,7 @@
 import { computed, reactive, ref, toRaw } from 'vue'
 import { validatePlan } from './engine/inputs'
-import { mihomoCandidates, mihomoYaml, vergeScript } from './engine/mihomo'
+import { egressHost } from './engine/egress'
+import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
 import type { Client, Plan } from './engine/model'
 import { shadowrocketConf } from './engine/shadowrocket'
 
@@ -33,6 +34,7 @@ export const lanRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
 export function blankWorkspace(name: string) {
   return {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
+    step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: false,
     selected: services.slice(0, 3).map(service => service.name),
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
     plan: {
@@ -57,6 +59,7 @@ export const lines = (value: string) => [...new Set(value.split(/[\n,，]+/).map
 export const plan = computed<Plan>(() => {
   const w = active.value
   const domains = services.filter(s => w.selected.includes(s.name)).flatMap(s => s.domains)
+  if (w.testEgress) domains.push(egressHost)
   const shared = {
     ...w.plan,
     aiDomains: [...new Set([...domains, ...splitList(w.customDomains)])],
@@ -70,7 +73,7 @@ export const plan = computed<Plan>(() => {
   }
 })
 
-export type Panel = 'source' | 'relays' | 'exit' | 'rules' | 'dns' | 'detector' | 'export' | 'guide' | 'plans' | 'url' | 'privacy' | 'intranet'
+export type Panel = 'testing' | 'export' | 'guide' | 'plans' | 'privacy'
 export const panel = ref<Panel>()
 export const notice = ref('')
 let noticeTimer: ReturnType<typeof setTimeout>
@@ -84,6 +87,8 @@ export function newWorkspace(kind: 'blank' | 'copy' | 'sample') {
   const w = kind === 'copy' ? structuredClone(toRaw(active.value)) : blankWorkspace('新方案')
   if (kind === 'copy') w.name += ' 副本'
   if (kind === 'sample') {
+    w.sampleOrigin = active.value.sample ? active.value.sampleOrigin : current.value
+    w.sample = true
     w.name = '示例方案'
     w.client = client.value
     w.plan.exit = { ...w.plan.exit, server: '203.0.113.10', name: '美国住宅 A' }
@@ -116,6 +121,11 @@ export function toggleService(name: string) {
   active.value.selected = [...set]
 }
 
+// Keep potentially large YAML parses independent of form edits and live previews.
+const parsedYaml = computed(() => {
+  try { return parseConfig(active.value.yaml) }
+  catch { return undefined }
+})
 export const candidates = computed(() => {
   if (rocket.value) {
     const names: string[] = []
@@ -127,7 +137,11 @@ export const candidates = computed(() => {
     }
     return { nodes: names, providers: [] as string[] }
   }
-  return mihomoCandidates({ ...plan.value, relayNames: [], providerNames: [] }, original.value)
+  try {
+    return mihomoCandidates({ exit: { server: exit.value.server }, relayNames: [], providerNames: [] }, parsedYaml.value || {})
+  } catch {
+    return { nodes: [] as string[], providers: [] as string[] }
+  }
 })
 
 export interface Output {

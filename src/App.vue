@@ -1,39 +1,79 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { ArrowUpRight, BookOpen, Boxes, ChevronDown, CircleHelp, Download, FileUp, FolderOpen,
-  Github, Globe2, LayoutDashboard, Menu, Moon, Network, PanelLeft, QrCode,
-  Route, SearchCheck, Server, ShieldCheck, Shuffle, Sun, Waypoints, X } from 'lucide-vue-next'
-import { active, clients, newWorkspace, notice, panel, plan, rocket, fields, modes, type Panel } from './studio'
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
+import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, Boxes, Check, ChevronDown, CircleHelp,
+  FolderOpen, Github, Moon, Activity, ShieldCheck, Sun, Waypoints } from 'lucide-vue-next'
+import { active, current, newWorkspace, notice, panel, rocket, original, plan } from './studio'
+import { step, steps, stepErrors, goTo, missingStep, exportStep, relayMissing } from './progress'
 import FlowMap from './components/FlowMap.vue'
+import SourceStep from './components/SourceStep.vue'
+import RelaySettings from './components/RelaySettings.vue'
 import ExitForm from './components/ExitForm.vue'
 import ServiceList from './components/ServiceList.vue'
 import EditPanel from './components/EditPanel.vue'
 import ExportPanel from './components/ExportPanel.vue'
+import TestCenter from './components/TestCenter.vue'
 
-const menu = [
-  { label: '配置工作台', id: undefined, icon: LayoutDashboard },
-  { label: '中转节点', id: 'relays', icon: Shuffle },
-  { label: '落地节点', id: 'exit', icon: Server },
-  { label: '分流规则', id: 'rules', icon: Route },
-  { label: '内网直连', id: 'intranet', icon: Network },
-  { label: 'DNS 设置', id: 'dns', icon: Globe2 },
-  { label: '规则检测', id: 'detector', icon: SearchCheck },
-  { label: '扫码与导出', id: 'export', icon: QrCode },
-  { label: '使用指南', id: 'guide', icon: BookOpen },
-] as const
-const collapsed = ref(false)
-const mobileMenu = ref(false)
 const dark = ref(false)
 const incoming = ref(0)
-const exitTitle = computed(() => rocket.value ? '落地节点备注' : '落地节点')
-function openPage(id?: Panel) {
-  panel.value = id
-  mobileMenu.value = false
-  if (!id) window.scrollTo({top: 0, behavior: 'smooth'})
+const sourceBusy = ref(false)
+const exitBusy = ref(false)
+const previewOpen = ref(false)
+const attempted = ref(false)
+const heading = ref<HTMLElement>()
+const message = ref<HTMLElement>()
+const rules = ref<InstanceType<typeof ServiceList>>()
+const isFinal = computed(() => step.value === exportStep)
+const showProblem = computed(() => {
+  const problem = stepErrors.value[step.value]
+  if (sourceBusy.value || exitBusy.value || !problem || step.value === 0 && original.value.trim()) return ''
+  const hasInput = step.value === 2 && (rocket.value ? plan.value.exit.name : plan.value.exit.server)
+  return attempted.value || hasInput || step.value === 3 ? problem : ''
+})
+const shortcuts = computed(() => steps.map((item, index) => {
+  const seen = active.value.visited.includes(index)
+  const currentStep = index === step.value
+  const problem = !!stepErrors.value[index] && (seen || currentStep && attempted.value)
+  const ready = index < exportStep && !problem && !currentStep && (seen || active.value.sample)
+  return { ...item, currentStep, problem, ready }
+}))
+
+function focusHeading() {
+  nextTick(() => {
+    window.scrollTo({ top: 0 })
+    heading.value?.focus({ preventScroll: true })
+  })
 }
-function hideMenu(event: KeyboardEvent) {
-  if (event.key === 'Escape') mobileMenu.value = false
+function jump(index: number, section?: 'intranet') {
+  if (sourceBusy.value || index < 0 || index > exportStep) return
+  if (exitBusy.value && index >= step.value) return
+  const blocked = index === exportStep && missingStep.value !== -1
+  goTo(index)
+  exitBusy.value = false
+  previewOpen.value = false
+  attempted.value = blocked
+  focusHeading()
+  if (blocked) nextTick(focusError)
+  else if (section === 'intranet') nextTick(() => rules.value?.openIntranet())
 }
+function focusError() {
+  const input = document.querySelector<HTMLElement>('.step-body [aria-invalid=true], .step-body input:invalid')
+  const group = input?.closest('details')
+  if (group) group.open = true
+  input?.focus()
+  message.value?.scrollIntoView({ block: 'nearest' })
+}
+function next() {
+  if (stepErrors.value[step.value]) {
+    attempted.value = true
+    nextTick(focusError)
+    return
+  }
+  jump(step.value + 1)
+}
+watch(active, () => {
+  sourceBusy.value = exitBusy.value = previewOpen.value = attempted.value = false
+  focusHeading()
+})
 function receive() {
   if (location.hash.startsWith('#pcs')) {
     incoming.value++
@@ -43,110 +83,89 @@ function receive() {
 onMounted(() => {
   receive()
   window.addEventListener('hashchange', receive)
-  window.addEventListener('keydown', hideMenu)
 })
-onUnmounted(() => {
-  window.removeEventListener('hashchange', receive)
-  window.removeEventListener('keydown', hideMenu)
-})
+onUnmounted(() => window.removeEventListener('hashchange', receive))
 </script>
 
 <template>
-  <div class="studio" :class="{ collapsed, dark, 'mobile-open': mobileMenu }">
-    <button v-if="mobileMenu" class="scrim" aria-label="关闭菜单" @click="mobileMenu = false"></button>
-    <aside class="sidebar">
-      <div class="brand">
-        <img src="/mark.svg" alt="">
-        <span>ProxyChain <strong>Studio</strong></span>
-        <button class="icon mobile" aria-label="关闭导航" @click="mobileMenu = false"><X/></button>
+  <div class="studio" :class="{ dark }">
+    <header class="header">
+      <div class="frame topbar">
+        <div class="brand"><img src="/mark.svg" alt=""><span>ProxyChain <strong>Studio</strong></span></div>
+        <span class="divider"></span>
+        <button class="plain project" aria-label="管理方案" @click="panel = 'plans'">
+          <FolderOpen/><span>{{ active.name || '未命名方案' }}</span><ChevronDown/>
+        </button>
+        <span class="grow"></span>
+        <button class="plain help" aria-label="使用指南" @click="panel = 'guide'"><CircleHelp/><span>使用指南</span></button>
+        <a class="icon" href="https://github.com/xiaonannet/proxy-chain-studio" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库"><Github/></a>
+        <button class="icon" :aria-label="dark ? '切换浅色' : '切换深色'" @click="dark = !dark"><Sun v-if="dark"/><Moon v-else/></button>
       </div>
-      <nav aria-label="工作台导航">
-        <template v-for="(entry, index) in menu" :key="entry.label">
-          <h3 v-if="index === 0 || index === 6">{{ index === 0 ? '工作空间' : '工具与帮助' }}</h3>
-          <button :class="{ selected: entry.id === panel }" :title="entry.label" @click="openPage(entry.id)">
-            <component :is="entry.icon"/><span>{{ entry.label }}</span>
+    </header>
+    <main class="frame">
+      <div class="page-heading">
+        <h1>创建代理链</h1>
+        <div class="actions">
+          <button class="plain sample" @click="newWorkspace('sample')"><Boxes/>载入示例</button>
+          <button class="btn inspect" @click="panel = 'testing'"><Activity/>测试中心</button>
+        </div>
+      </div>
+      <nav class="steps" aria-label="配置步骤">
+        <template v-for="(entry,i) in shortcuts" :key="entry.label">
+          <span v-if="i" class="step-track" :class="{ complete: shortcuts[i-1].ready }"></span>
+          <button :class="{ here:entry.currentStep, ready:entry.ready, invalid:entry.problem }"
+            :aria-current="entry.currentStep ? 'step' : undefined" :disabled="sourceBusy || (exitBusy && i > step)"
+            :aria-label="entry.label + (entry.problem ? '，待完善' : entry.ready ? '，已完成' : '')" @click="jump(i)">
+            <span class="step-icon"><Check v-if="entry.ready"/><AlertCircle v-else-if="entry.problem && !entry.currentStep"/><template v-else>{{ i + 1 }}</template></span>
+            <span class="long">{{ entry.label }}</span><span class="short">{{ entry.short }}</span>
           </button>
         </template>
       </nav>
-      <div class="sidefoot">
-        <button class="privacy" @click="panel = 'privacy'" title="本地隐私说明">
-          <ShieldCheck/><span><b>本地处理</b><small>配置仅保存在当前页面</small></span>
-        </button>
-        <a class="repo" href="https://github.com/xiaonannet/proxy-chain-studio" target="_blank" rel="noopener noreferrer" title="GitHub">
-          <Github/> <span>GitHub</span><small>v0.1.0</small><ArrowUpRight/>
-        </a>
-      </div>
-    </aside>
 
-    <div class="shell">
-      <header class="topbar">
-        <button class="icon desktop" aria-label="折叠或展开导航" @click="collapsed = !collapsed"><PanelLeft/></button>
-        <button class="icon mobile" aria-label="展开导航" @click="mobileMenu = true"><Menu/></button>
-        <span class="divider"></span>
-        <button class="plain project" title="切换和管理方案" @click="panel = 'plans'">
-          <FolderOpen/><span>{{ active.name }}</span><ChevronDown/>
-        </button>
-        <span class="grow"></span>
-        <button class="plain demo" @click="newWorkspace('sample')"><Boxes/>载入示例</button>
-        <span class="divider"></span>
-        <button class="icon" :aria-label="dark ? '切换浅色' : '切换深色'" @click="dark = !dark"><Sun v-if="dark"/><Moon v-else/></button>
-        <button class="icon" aria-label="使用指南" @click="panel = 'guide'"><CircleHelp/></button>
-      </header>
-      <main>
-        <div class="page-heading">
-          <h1>代理链工作台</h1>
-          <div class="actions">
-            <label class="client-picker">
-              <Waypoints/><select v-model="active.client" aria-label="目标客户端">
-                <option v-for="(item, key) in clients" :key="key" :value="key">{{ item.label }}</option>
-              </select><ChevronDown/>
-            </label>
-            <button class="btn" @click="panel = 'source'"><FileUp/>导入配置</button>
-            <button class="btn primary" @click="panel = 'export'"><Download/>生成配置</button>
+      <div v-if="active.sample" class="example-banner">
+        <BookOpen/>示例使用保留地址，仅供体验。
+        <button class="link" @click="current = active.sampleOrigin">返回我的方案</button>
+      </div>
+      <div class="layout">
+        <section class="card editor" aria-labelledby="step-heading">
+          <div class="section-title">
+            <h2 id="step-heading" tabindex="-1" ref="heading">{{ steps[step].title }}</h2>
+            <span class="step-index" aria-live="polite">第 {{ step + 1 }} / {{ steps.length }} 步</span>
           </div>
-        </div>
-        <FlowMap/>
-        <div class="dashboard">
-          <div class="card controls">
-            <div class="section-title">
-              <h2><Shuffle/>中转策略</h2>
-              <button class="link" @click="panel = 'relays'">选择节点 <ChevronDown class="next"/></button>
-            </div>
-            <div class="mode-tabs">
-              <button v-for="(title, mode) in modes" :key="mode" :aria-pressed="fields.relayMode === mode"
-                @click="fields.relayMode = mode; if (mode === 'manual') panel = 'relays'">{{ title }}</button>
-            </div>
-            <p class="hint">
-              {{ fields.relayMode === 'auto' ? '客户端定时测速，优先选择延迟较低的中转节点。' :
-                fields.relayMode === 'manual' ? '在客户端手动切换中转节点，落地保持固定。' : '按节点顺序使用第一个可用中转，故障时自动切换。' }}
-            </p>
-            <hr>
-            <div class="section-title">
-              <h2><Server/>{{ exitTitle }}</h2>
-              <button v-if="!rocket" class="link" @click="panel = 'url'"><Waypoints/>链接导入</button>
-            </div>
-            <ExitForm/>
+          <div class="step-body" :key="current + '-' + step">
+            <SourceStep v-if="step === 0" @busy="sourceBusy = $event"/>
+            <RelaySettings v-else-if="step === 1" @source="jump(0)"/>
+            <ExitForm v-else-if="step === 2" @busy="exitBusy = $event"/>
+            <ServiceList ref="rules" v-else-if="step === 3"/>
+            <ExportPanel v-else inline @jump="jump"/>
           </div>
-          <div class="card rules">
-            <div class="section-title">
-              <h2><Route/>分流规则</h2>
-              <button class="link" @click="panel = 'rules'">管理规则 <ChevronDown class="next"/></button>
-            </div>
-            <div class="rule-sub"><span>经固定出口访问</span><span>{{ plan.aiDomains.length }} 个域名</span></div>
-            <ServiceList compact/>
-            <button class="route-row" @click="panel = 'intranet'">
-              <Network/>内网直连<span>{{ plan.intranetDomains.length }} 个域名 · {{ plan.intranetCidrs.length }} 个网段</span><ChevronDown class="next"/>
+          <p v-if="showProblem" class="error" ref="message" role="alert">{{ showProblem }}</p>
+          <p v-else-if="relayMissing && (step === 1 || step === 2) && !rocket" class="warning">
+            <AlertCircle/>当前没有合格中转，按此配置生成将阻断受保护的请求。
+          </p>
+          <footer class="step-actions" :class="{ pinned: !isFinal }">
+            <button v-if="step" class="btn back" @click="jump(step-1)"><ArrowLeft/>上一步</button>
+            <button v-else class="plain local" @click="panel = 'privacy'"><ShieldCheck/>仅在本机处理</button>
+            <button v-if="!isFinal && !exitBusy" class="btn primary next-step" :disabled="sourceBusy" @click="next">
+              {{ step === exportStep - 1 ? '生成配置' : '下一步' }}
+              <span v-if="step < exportStep - 1"> · {{ steps[step + 1].label }}</span><ArrowRight/>
             </button>
-            <button class="route-row" @click="panel = 'source'">
-              <Globe2/>其他流量<span>{{ rocket && !active.conf ? '默认代理' : '沿用原订阅规则' }}</span><ChevronDown class="next"/>
-            </button>
+            <button v-else-if="isFinal" class="link" @click="jump(0)">返回第一步</button>
+          </footer>
+        </section>
+        <aside class="live">
+          <button class="preview-toggle" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
+            <Waypoints/>{{ previewOpen ? '收起链路预览' : '查看链路预览' }}<ChevronDown/>
+          </button>
+          <div :class="{ expanded: previewOpen }" class="preview-content">
+            <FlowMap :step="step" @jump="jump"/>
           </div>
-        </div>
-        <button class="detector" @click="panel = 'detector'"><SearchCheck/> 试一试，输入域名检查分流去向 <ArrowUpRight/></button>
-      </main>
-    </div>
+        </aside>
+      </div>
+    </main>
     <ExportPanel v-if="panel === 'export'" :key="incoming"/>
-    <EditPanel v-else-if="panel" :key="panel"/>
+    <TestCenter v-else-if="panel === 'testing'" :busy="sourceBusy || exitBusy" @jump="jump"/>
+    <EditPanel v-else-if="panel" :key="panel" :section="panel"/>
     <div v-if="notice" role="status" class="toast">{{ notice }}</div>
   </div>
 </template>
