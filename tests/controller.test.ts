@@ -77,6 +77,11 @@ describe('Mihomo controller', () => {
     }
     expect(sameBindings(before, before.slice(0, 1))).toBe(false)
     expect(sameBindings(before, [before[0], { ...before[1], chain: undefined }])).toBe(false)
+    data.landing.type = 'Http'
+    expect(sameBindings(before, await readChainOptions(local, signal))).toBe(false)
+    data.landing.type = 'Socks5'
+    data.proxies.HK.type = 'Vless'
+    expect(sameBindings(before, await readChainOptions(local, signal))).toBe(false)
   })
 
   it('displays timeouts separately without exposing server response content', async () => {
@@ -90,7 +95,8 @@ describe('Mihomo controller', () => {
     Object.assign(data.proxies, { 'PCS · 固定出口': { type: 'Selector', now: 'DIRECT', all: ['DIRECT'] } })
     const request = mockController(data)
     expect(await readChain(local, signal)).toEqual({
-      group: 'PCS 2 · 固定出口', exit: 'PCS 2 · US', relay: 'JP', mode: 'rule',
+      group: 'PCS 2 · 固定出口', exit: 'PCS 2 · US', exitType: 'socks5', relay: 'JP', mode: 'rule',
+      nodeTypes: { HK: 'Socks5', JP: 'Socks5' },
       nodes: ['HK', 'JP'], nodeProviders: { JP: 'PCS 2 · 中转源 travel' },
     })
     expect(request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([

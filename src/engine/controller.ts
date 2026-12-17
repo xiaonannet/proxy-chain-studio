@@ -6,9 +6,11 @@ export interface Controller {
 export interface ChainInfo {
   group: string
   exit: string
+  exitType: string
   relay: string
   nodes: string[]
   nodeProviders: Record<string, string>
+  nodeTypes: Record<string, string>
   mode: string
 }
 
@@ -26,9 +28,10 @@ export function sameBindings(before: ChainOption[], after: ChainOption[]) {
     const a = option.chain
     const b = next.chain
     if (!a || !b) return a === b
-    return a.exit === b.exit && a.relay === b.relay && a.mode === b.mode
+    return a.exit === b.exit && a.exitType === b.exitType && a.relay === b.relay && a.mode === b.mode
       && a.nodes.length === b.nodes.length
-      && a.nodes.every((name, j) => name === b.nodes[j] && a.nodeProviders[name] === b.nodeProviders[name])
+      && a.nodes.every((name, j) => name === b.nodes[j] && a.nodeProviders[name] === b.nodeProviders[name]
+        && a.nodeTypes[name] === b.nodeTypes[name])
   })
 }
 
@@ -137,10 +140,14 @@ function relayInfo(prefix: string, proxies: Entry, providers: Entry) {
   if (!['自动优选', '故障切换', '手动选择'].some(mode => strategy === prefix + mode)) return
 
   const nodeProviders: Record<string, string> = Object.create(null)
+  const nodeTypes: Record<string, string> = Object.create(null)
   const allowed = new Set(members(manual).filter(name => !builtIn.test(name)))
   const nodes = new Set<string>()
   for (const name of allowed) {
-    if (leaf(record(proxies[name]))) nodes.add(name)
+    const node = record(proxies[name])
+    if (!leaf(node)) continue
+    nodes.add(name)
+    nodeTypes[name] = String(node.type)
   }
   for (const [id, source] of Object.entries(providers)) {
     const provider = record(source)
@@ -153,11 +160,12 @@ function relayInfo(prefix: string, proxies: Entry, providers: Entry) {
       // unfiltered copy. Static proxies are ordered first in the selector.
       if (nodes.has(name) && (!nodeProviders[name] || !id.startsWith(prefix + '中转源 '))) continue
       nodeProviders[name] = id
+      nodeTypes[name] = String(node.type)
       nodes.add(name)
     }
   }
   if (!nodes.has(relay)) return
-  return { relay, nodes: [...allowed].filter(name => nodes.has(name)), nodeProviders }
+  return { relay, nodes: [...allowed].filter(name => nodes.has(name)), nodeProviders, nodeTypes }
 }
 
 function boundExit(prefix: string, option: ChainOption, proxies: Entry, providers: Entry) {
@@ -177,7 +185,8 @@ function boundExit(prefix: string, option: ChainOption, proxies: Entry, provider
     target = record(entries[0])
   }
   if (target.name !== exit || target['dialer-proxy'] !== prefix + '中转选择') return
-  if (/^(socks5|https?)$/i.test(String(target.type))) return exit
+  const exitType = String(target.type).toLowerCase()
+  if (/^(socks5|https?)$/.test(exitType)) return { exit, exitType }
 }
 
 export async function readChainOptions(controller: Controller, signal: AbortSignal): Promise<ChainOption[]> {
@@ -205,8 +214,8 @@ export async function readChainOptions(controller: Controller, signal: AbortSign
     const shared = relayInfo(prefix, proxies, providers)
     if (!shared) continue
     for (const option of options) {
-      const exit = boundExit(prefix, option, proxies, providers)
-      if (exit && !shared.nodes.includes(exit)) option.chain = { ...shared, group: option.group, exit, mode }
+      const landing = boundExit(prefix, option, proxies, providers)
+      if (landing && !shared.nodes.includes(landing.exit)) option.chain = { ...shared, group: option.group, ...landing, mode }
     }
     if (!options.some(option => option.chain)) continue
     if (matched) throw new Error('检测到多套 PCS 配置，请仅启用一套配置后重新检测。')
