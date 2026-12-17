@@ -4,7 +4,7 @@ import { Check, ChevronDown, Globe2, Network, Puzzle } from 'lucide-vue-next'
 import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
 import { serviceIcons } from '../serviceIcons'
-import { active, fields, lanRanges, plan, rocket, services, toggleService } from '../studio'
+import { active, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups, services, toggleService } from '../studio'
 
 const showDomains = ref(false)
 const lan = ref<HTMLDetailsElement>()
@@ -27,7 +27,7 @@ const protectedDomains = computed(() => {
 })
 const ruleError = computed(() => stepErrors.value[3])
 const dnsError = computed(() => /DNS|Host/.test(ruleError.value))
-const lanError = computed(() => !dnsError.value && protectedDomains.value !== null && Boolean(ruleError.value) && plan.value.aiDomains.length > 0)
+const lanError = computed(() => !dnsError.value && !ruleError.value.includes('落地') && protectedDomains.value !== null && Boolean(ruleError.value) && plan.value.aiDomains.length > 0)
 const cidrError = computed(() => lanError.value && /^(内网直连仅接受|请填写网段|内网网段)/.test(ruleError.value))
 const dnsSummary = computed(() => {
   if (rocket.value) return '代理远端解析'
@@ -57,22 +57,50 @@ watchPostEffect(() => {
         <span class="tick"><Check v-if="active.selected.includes(item.name)"/></span>
       </button>
     </div>
+    <div v-if="exits.length > 1 && serviceGroups.length" class="assignments">
+      <div class="line wrap">
+        <b>为服务指定落地</b>
+        <small>默认落地 1，故障时不切换出口</small>
+      </div>
+      <label v-for="item in serviceGroups" :key="item.name" class="assignment">
+        <span class="logo"><img v-if="serviceIcons[item.name]" :src="serviceIcons[item.name]" alt=""><Puzzle v-else/></span>
+        <span>{{ item.name }}</span>
+        <select :aria-label="item.name + ' 使用的落地'" :value="active.serviceTargets[item.name] ?? 1"
+          @change="active.serviceTargets[item.name] = Number(($event.target as HTMLSelectElement).value)">
+          <option v-for="(_,i) in exits" :key="i" :value="i+1">{{ exitLabel(i+1) }}</option>
+        </select>
+      </label>
+    </div>
     <div>
       <div class="line custom">
-        <label for="custom-domains">自定义保护域名</label>
+        <b>自定义保护域名</b>
         <button v-if="protectedDomains?.length" class="link" :aria-expanded="showDomains" @click="showDomains = !showDomains">
           {{ showDomains ? '收起' : '查看' }} {{ protectedDomains.length }} 个域名 <ChevronDown :class="{ up: showDomains }"/>
         </button>
       </div>
-      <textarea id="custom-domains" v-model="active.customDomains" rows="2" spellcheck="false" autocapitalize="off"
-        :aria-invalid="!protectedDomains || !plan.aiDomains.length" placeholder="每行一个域名或网址，自动包含子域名"></textarea>
+      <div :class="{ 'custom-grid': exits.length > 1 }">
+        <label><span v-if="exits.length > 1">{{ exitLabel(1) }}</span>
+          <textarea v-model="active.customDomains" rows="2" spellcheck="false" autocapitalize="off"
+            :aria-label="exits.length > 1 ? '落地 1 自定义域名' : '自定义保护域名'"
+            :aria-invalid="!protectedDomains || !plan.aiDomains.length" placeholder="每行一个域名或网址，自动包含子域名"></textarea>
+        </label>
+        <label v-for="(item,i) in active.additional" :key="i">{{ exitLabel(i+2) }}
+          <textarea v-model="item.domains" rows="2" spellcheck="false" autocapitalize="off"
+            :aria-label="'落地 ' + (i+2) + ' 自定义域名'" placeholder="可选，每行一个域名或网址"></textarea>
+        </label>
+      </div>
       <div v-if="showDomains && protectedDomains?.length" class="domains" role="region" tabindex="0" aria-label="全部保护域名">
         <span v-for="domain in protectedDomains" :key="domain">{{ domain }}</span>
       </div>
     </div>
     <label class="test-route">
       <input type="checkbox" v-model="active.testEgress">
-      <span>使用固定出口核对 IP <small>将 api64.ipify.org 加入保护域名，导入配置后可在测试中心核对。</small></span>
+      <span>使用固定出口核对 IP <small>{{ exits.length > 1 ? '通过两个独立的检测域名分别核对落地 1 和落地 ' + active.testExit + '。' : '将 api64.ipify.org 加入保护域名，导入配置后可在测试中心核对。' }}</small></span>
+    </label>
+    <label v-if="active.testEgress && exits.length > 2">与落地 1 一起核对的出口
+      <select v-model.number="active.testExit">
+        <option v-for="(_, i) in active.additional" :key="i" :value="i+2">{{ exitLabel(i+2) }}</option>
+      </select>
     </label>
     <div class="advanced">
       <details ref="lan">
@@ -126,6 +154,10 @@ watchPostEffect(() => {
 
 <style scoped>
 .routing { container-type: inline-size; min-width: 0 }
+.assignments { display: grid; gap: 10px; padding: 15px; background: var(--soft); border-radius: 12px }
+.assignment { display: grid; grid-template-columns: auto 1fr minmax(0, 55%); align-items: center }
+.assignment select { height: 36px; font-size: 13px; text-overflow: ellipsis }
+.custom-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; overflow-wrap: anywhere }
 .test-route { flex-direction: row; align-items: start; gap: 9px; cursor: pointer }
 .test-route input { width: 16px; height: 16px; accent-color: var(--accent); margin: 2px 0; flex-shrink: 0 }
 .test-route small { font-weight: 400; margin-left: 4px; font-size: 12px }
@@ -164,6 +196,10 @@ details .stack { padding: 0 0 12px; gap: 10px }
   .tile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @container (max-width: 480px) {
+  .assignments { padding: 12px }
+  .assignment { grid-template-columns: auto 1fr }
+  .assignment select { grid-column: span 2 }
+  .custom-grid { grid-template-columns: 1fr }
   .tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px }
   .pair { grid-template-columns: 1fr }
   .tile { font-size: 12px; padding: 6px; gap: 5px }

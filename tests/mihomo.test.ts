@@ -14,6 +14,15 @@ const plan: Plan = {
   aiDns: 'https://1.1.1.1/dns-query', intranetDns: 'system',
 }
 const node = { type: 'socks5', name: 'Singapore', server: '198.51.100.1', port: 1080 }
+const multi: Plan = {
+  ...plan,
+  extraExits: [
+    { ...plan.exit, name: '住宅 B', server: '192.0.2.2', type: 'https', port: 443 },
+    { ...plan.exit, name: '住宅 C', server: 'exit.example.net', type: 'http', port: 3128 },
+  ],
+  aiDomains: ['openai.com', 'anthropic.com', 'claude.ai', 'api.openai.com', 'primary.claude.ai'],
+  domainExits: { 'anthropic.com': 2, 'claude.ai': 2, 'api.openai.com': 3, 'primary.claude.ai': 1 },
+}
 const original = {
   proxies: [node],
   'proxy-providers': { travel: { type: 'inline', payload: [{ ...node, name: 'JP' }] } },
@@ -31,6 +40,123 @@ const original = {
 }
 
 describe('Mihomo and Clash Verge', () => {
+  it('isolates each fixed egress, keeps the relay shared and routes protected DNS and TCP together', () => {
+    const run = new Function(vergeScript(multi) + '\nreturn main')()
+    const result = run(structuredClone(original))
+    expect(result).toEqual(parse(mihomoYaml(multi, stringify(original))))
+    const groups = result['proxy-groups']
+    const providers = result['proxy-providers']
+    expect(groups.filter((item: { name: string }) => item.name.endsWith('中转选择'))).toHaveLength(1)
+    expect(groups[0].use).toEqual(['travel'])
+    const all = [plan.exit, ...multi.extraExits!]
+    for (const [index, exit] of all.entries()) {
+      const suffix = index === 0 ? '' : ' ' + (index + 1)
+      const provider = 'PCS · 落地节点' + suffix
+      const group = 'PCS · 固定出口' + suffix
+      expect(groups).toContainEqual({ name: group, type: 'select', use: [provider], 'empty-fallback': 'REJECT' })
+      expect(providers[provider].payload).toEqual([expect.objectContaining({
+        name: 'PCS · ' + exit.name,
+        server: exit.server,
+        'dialer-proxy': 'PCS · 中转选择',
+        udp: false,
+      })])
+      expect(!!providers[provider].payload[0].tls).toBe(exit.type === 'https')
+    }
+    const tcp = result['sub-rules']['PCS · TCP']
+    for (const host of multi.aiDomains) {
+      const number = multi.domainExits?.[host] ?? 1
+      const group = number === 1 ? 'PCS · 固定出口' : 'PCS · 固定出口 ' + number
+      expect(tcp).toContain('DOMAIN-SUFFIX,' + host + ',' + group)
+      expect(result['sub-rules']['PCS · UDP']).toContain('DOMAIN-SUFFIX,' + host + ',REJECT')
+      expect(result.dns['nameserver-policy']['+.' + host]).toBe(plan.aiDns + '#' + group)
+    }
+    expect(tcp.indexOf('DOMAIN-SUFFIX,api.openai.com,PCS · 固定出口 3'))
+      .toBeLessThan(tcp.indexOf('DOMAIN-SUFFIX,openai.com,PCS · 固定出口'))
+    expect(tcp.indexOf('DOMAIN-SUFFIX,primary.claude.ai,PCS · 固定出口'))
+      .toBeLessThan(tcp.indexOf('DOMAIN-SUFFIX,claude.ai,PCS · 固定出口 2'))
+    expect(result.rules.at(-1)).toBe('MATCH,Default')
+  })
+
+  it('keeps exit aliases distinct from built-ins and managed policy names', () => {
+    const input = {
+      ...multi, exit: { ...plan.exit, name: 'DIRECT' },
+      extraExits: multi.extraExits!.map(exit => ({ ...exit, name: '固定出口 2' })),
+    }
+    const output = parse(mihomoYaml(input, stringify(original)))
+    const groups = output['proxy-groups'].map((group: { name: string }) => group.name)
+    const names = ['', ' 2', ' 3'].map(suffix => output['proxy-providers']['PCS · 落地节点' + suffix].payload[0].name)
+    expect(names[0]).toBe('PCS · DIRECT')
+    expect(new Set(names).size).toBe(3)
+    expect(names.every(name => !groups.includes(name))).toBe(true)
+  })
+
+  it('does not route a broken assignment through the first egress', () => {
+    const bad = { ...multi, domainExits: { 'claude.ai': 4, 'anthropic.com': 0 } }
+    const config = parse(mihomoYaml(bad, stringify(original)))
+    for (const host of ['claude.ai', 'anthropic.com']) {
+      expect(config['sub-rules']['PCS · TCP']).toContain('DOMAIN-SUFFIX,' + host + ',REJECT')
+      expect(config.dns['nameserver-policy']['+.' + host]).toBe('rcode://refused')
+    }
+    expect(config['sub-rules']['PCS · TCP']).toContain('DOMAIN-SUFFIX,openai.com,PCS · 固定出口')
+  })
+
+  it('keeps all exit servers out of static, inline and refreshed provider relay lists', () => {
+    const endpoints = [plan.exit, ...multi.extraExits!].map(exit => ({ ...node, name: exit.name, server: exit.server }))
+    const source = stringify({
+      proxies: endpoints,
+      'proxy-providers': { own: { type: 'inline', payload: endpoints } },
+      rules: ['MATCH,DIRECT'],
+    })
+    expect(mihomoCandidates(multi, source)).toEqual({ nodes: [], providers: [] })
+    const blocked = parse(mihomoYaml(multi, source))
+    for (const host of multi.aiDomains) {
+      expect(blocked['sub-rules']['PCS · TCP']).toContain('DOMAIN-SUFFIX,' + host + ',REJECT')
+      expect(blocked.dns['nameserver-policy']['+.' + host]).toBe('rcode://refused')
+    }
+    const remote = parse(mihomoYaml(multi, stringify({
+      'proxy-providers': { upstream: { type: 'http', url: 'https://source.example/feed' } },
+    })))
+    const check = remote['proxy-providers']['PCS · 中转源 upstream'].override['override-expr'][0]
+    for (const item of endpoints) expect(check).toContain(JSON.stringify(item.server))
+  })
+
+  it('recognizes alternative IPv6 spellings of a landing in both relay filters and the Verge script', () => {
+    const input = { ...multi, extraExits: [{ ...plan.exit, name: 'IPv6', server: '2001:db8::2' }] }
+    const aliases = ['2001:0db8::0002', '[2001:DB8:0:0:0:0:0:2]', '2001:db8:00::0:2']
+    const proxies = aliases.map((server, i) => ({ ...node, server, name: 'relay-' + i }))
+    const source = { proxies, 'proxy-providers': { own: { type: 'inline', payload: proxies } } }
+    expect(mihomoCandidates(input, source)).toEqual({ nodes: [], providers: [] })
+    const run = new Function(vergeScript(input) + '\nreturn main')()
+    const result = run(structuredClone(source))
+    expect(result['sub-rules']['PCS · TCP']).toContain('DOMAIN-SUFFIX,claude.ai,REJECT')
+    const other = { ...node, server: '2001:db8::20' }
+    expect(mihomoCandidates(input, { proxies: [...proxies, other] }).nodes).toEqual([other.name])
+    const remote = run({ 'proxy-providers': { upstream: { type: 'file', path: 'nodes.yaml' } } })
+    const rule = remote['proxy-providers']['PCS · 中转源 upstream'].override['override-expr'][0]
+    expect(rule).toContain('0{0,1}db8')
+  })
+
+  it('preserves colliding names when growing a plan and removes obsolete secondary exits on reimport', () => {
+    const input = stringify({
+      ...original,
+      'proxy-groups': [...original['proxy-groups'], { name: 'PCS · 固定出口 2', type: 'select', proxies: ['DIRECT'] }],
+    })
+    const expanded = mihomoYaml(multi, mihomoYaml(plan, input))
+    const first = parse(expanded)
+    expect(first['proxy-groups'][1]).toMatchObject({ name: 'PCS · 固定出口 2', proxies: ['DIRECT'] })
+    expect(first['sub-rules']['PCS 2 · TCP']).toContain('DOMAIN-SUFFIX,claude.ai,PCS 2 · 固定出口 2')
+    expect(first['sub-rules']['PCS · TCP']).toBeUndefined()
+    expect(first.rules).toHaveLength(3)
+    expect(parse(mihomoYaml(multi, expanded))).toEqual(first)
+    expect(mihomoCandidates(multi, expanded)).toEqual({ nodes: ['Singapore'], providers: ['travel'] })
+    const reduced = mihomoYaml(plan, expanded)
+    expect(reduced).not.toContain('PCS 2 · 落地节点 2')
+    expect(reduced).not.toContain('PCS 2 · 固定出口 3')
+    expect(reduced).not.toContain('exit.example.net')
+    expect(parse(reduced).dns['nameserver-policy']['+.claude.ai']).toBeUndefined()
+    expect(parse(mihomoYaml(plan, reduced))).toEqual(parse(reduced))
+  })
+
   it('binds TCP to one chained exit and rejects AI UDP before original rules', () => {
     const output = parse(mihomoYaml(plan, stringify(original)))
     expect(output.rules).toEqual([

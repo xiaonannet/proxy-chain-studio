@@ -164,6 +164,43 @@ function hasSuffix(name: string, domains: Set<string>) {
   return labels.some((_, index) => domains.has(labels.slice(index).join('.')))
 }
 
+export function validateExits(data: Record<string, unknown>, client: Client) {
+  const extras = data.extraExits ?? []
+  if (!Array.isArray(extras)) throw new Error('请检查落地列表。')
+  const names = new Set<string>()
+  const nodes = [data.exit, ...extras].map((input, index) => {
+    try {
+      const node = exitNode(input, client)
+      const key = node.name.toLowerCase()
+      if (names.has(key)) throw new Error('落地名称已使用，请换一个名称。')
+      names.add(key)
+      return node
+    } catch (error) {
+      if (!extras.length) throw error
+      throw new Error('落地 ' + (index + 1) + ' · ' + (error as Error).message)
+    }
+  })
+  return nodes
+}
+
+function domainAssignments(data: Record<string, unknown>, domains: string[]) {
+  if (data.domainExits === undefined) return {}
+  const maxExit = 1 + (Array.isArray(data.extraExits) ? data.extraExits.length : 0)
+  const targets = new Set(domains)
+  const assigned = new Map<string, number>()
+  for (const [raw, index] of Object.entries(record(data.domainExits))) {
+    const name = domain(field(raw, '分流域名').trim())
+    if (!targets.has(name) || typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > maxExit) {
+      throw new Error('请为保护域名选择有效的落地节点。')
+    }
+    if (!index || (assigned.has(name) && assigned.get(name) !== index)) {
+      throw new Error('同一域名分配了多个落地，请检查服务预设和自定义域名。')
+    }
+    assigned.set(name, index)
+  }
+  return { domainExits: Object.fromEntries(assigned) }
+}
+
 export function routes(data: Record<string, unknown>) {
   const aiDomains = list(data.aiDomains, '保护域名', domain)
   const intranetDomains = list(data.intranetDomains, '内网域名', domain)
@@ -173,7 +210,7 @@ export function routes(data: Record<string, unknown>) {
   if (aiDomains.some(d => hasSuffix(d, local)) || intranetDomains.some(d => hasSuffix(d, ai))) {
     throw new Error('内网直连与保护域名重叠，请移除重复域名或有冲突的上级域名。')
   }
-  return { aiDomains, intranetDomains, intranetCidrs }
+  return { aiDomains, intranetDomains, intranetCidrs, ...domainAssignments(data, aiDomains) }
 }
 
 export function validateRelays(data: Record<string, unknown>) {
@@ -200,36 +237,62 @@ export function validateRouting(data: Record<string, unknown>) {
 // Rebuild the entire plan from known fields, including when decoding a QR payload.
 export function validatePlan(input: unknown, client: Client): Plan {
   const data = record(input)
-  return { exit: exitNode(data.exit, client), ...validateRelays(data), ...validateRouting(data) }
+  const [exit, ...extraExits] = validateExits(data, client)
+  return { exit, ...(extraExits.length ? { extraExits } : {}), ...validateRelays(data), ...validateRouting(data) }
 }
 
 export function parseProxyUrl(text: string): Plan['exit'] {
   const value = field(text, '代理链接').trim()
+  // Split before decoding so escaped delimiters remain part of the credentials.
+  const provider = /^(?:socks5:\/\/)?(\[[\da-f:.]+\]|[^:/?#@\s\\]+):(\d+):([^:/?#@\s\\]+):([^:/?#@\s\\]+)$/i.exec(value)
+  if (provider) {
+    const [, server, port, username, password] = provider
+    return exitNode({
+      name: '住宅出口', type: 'socks5', server, port,
+      username: decodePart(username), password: decodePart(password),
+    }, 'verge')
+  }
   const match = /^(socks5|https?):\/\/(?:([^@/?#]*)@)?(\[[\da-f:.]+\]|[^:/?#@\s\\]+)(?::(\d+))?\/?(?:#(.*))?$/i.exec(value)
-  if (!match) throw new Error('请粘贴完整的 socks5://、http:// 或 https:// 节点链接。')
+  if (!match) throw new Error('请检查代理链接，或按 地址:端口:用户名:密码 填写 SOCKS5 节点。')
   const [, scheme, auth, server, explicitPort, fragment] = match
   const type = scheme.toLowerCase() as Plan['exit']['type']
   const defaults = { socks5: 1080, http: 80, https: 443 }
   const split = auth?.indexOf(':') ?? -1
   if (auth !== undefined && split <= 0) throw new Error('节点认证请使用 用户名:密码 的格式。')
-  let decoded
+  // A raw @ in a four-part credential could redirect the login to a different host.
+  if (type === 'socks5' && auth && /^(?:\[[\da-f:.]+\]|[^:]+):\d+:/i.test(auth)) {
+    throw new Error('链接中的分隔符有歧义，请将账号或密码中的特殊字符进行 URL 编码。')
+  }
+  return exitNode({
+    type, server, port: explicitPort ?? defaults[type],
+    name: decodePart(fragment || (auth ? '住宅出口' : server)),
+    username: auth ? decodePart(auth.slice(0, split)) : '',
+    password: auth ? decodePart(auth.slice(split + 1)) : '',
+  }, 'verge')
+}
+
+function decodePart(value: string) {
   try {
-    decoded = {
-      name: decodeURIComponent(fragment || server),
-      username: auth ? decodeURIComponent(auth.slice(0, split)) : '',
-      password: auth ? decodeURIComponent(auth.slice(split + 1)) : '',
-    }
+    return decodeURIComponent(value)
   } catch {
     throw new Error('节点链接的编码无效，请检查百分号转义。')
   }
-  return exitNode({ ...decoded, type, server, port: explicitPort ?? defaults[type] }, 'verge')
 }
 
-export function matchRoute(input: string, plan: Plan): 'exit' | 'direct' | 'original' {
+export function resolveRoute(input: string, plan: Plan) {
   const name = target(field(input, '测试目标').trim(), '请输入有效域名、网址或 IP 地址。')
   const rules = routes(record(plan))
   if (isIp(name)) return rules.intranetCidrs.some(cidr => contains(name, cidr)) ? 'direct' : 'original'
-  if (hasSuffix(name, new Set(rules.aiDomains))) return 'exit'
-  if (hasSuffix(name, new Set(rules.intranetDomains))) return 'direct'
-  return 'original'
+  const suffixes = new Set(rules.aiDomains)
+  const labels = name.split('.')
+  for (let i = 0; i < labels.length; i++) {
+    const suffix = labels.slice(i).join('.')
+    if (suffixes.has(suffix)) return rules.domainExits?.[suffix] ?? 1
+  }
+  return hasSuffix(name, new Set(rules.intranetDomains)) ? 'direct' : 'original'
+}
+
+export function matchRoute(input: string, plan: Plan): 'exit' | 'direct' | 'original' {
+  const result = resolveRoute(input, plan)
+  return typeof result === 'number' ? 'exit' : result
 }

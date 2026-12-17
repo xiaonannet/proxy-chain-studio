@@ -2,7 +2,8 @@ import { parse, stringify } from 'yaml'
 import type { Plan } from './model'
 
 type Entry = Record<string, unknown>
-type RelayFilter = Pick<Plan, 'relayNames' | 'providerNames'> & { exit: Pick<Plan['exit'], 'server'> }
+type Endpoint = Pick<Plan['exit'], 'server'>
+type RelayFilter = Pick<Plan, 'relayNames' | 'providerNames'> & { exit: Endpoint; extraExits?: Endpoint[] }
 type Stamp = {
   prefix: string
   policy: Record<string, unknown>
@@ -23,7 +24,34 @@ function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
   ])
   const all = !plan.relayNames.length && !plan.providerNames.length
   const selected = new Set(plan.relayNames)
-  const endpoint = plan.exit.server.toLowerCase().replace(/^\[|\]$|\.$/g, '')
+  const endpoints = new Set([plan.exit, ...(plan.extraExits ?? [])].map(
+    exit => exit.server.toLowerCase().replace(/^\[|\]$|\.$/g, ''),
+  ))
+  // Verge scripts need to run without browser URL APIs. Use the same matching
+  // patterns for static nodes and Mihomo's provider refresh expressions.
+  const ipv6Aliases: RegExp[] = []
+  for (const address of endpoints) {
+    if (!address.includes(':') || !/^[a-f0-9:]{2,39}$/.test(address)) continue
+    const [left, right] = address.split('::')
+    const head = left ? left.split(':') : []
+    const tail = right ? right.split(':') : []
+    const count = head.length + tail.length
+    if (count > 8 || (right === undefined && count !== 8)) continue
+    const words = [...head, ...Array(8 - count).fill('0'), ...tail]
+    if (!words.every(word => /^[a-f0-9]{1,4}$/.test(word))) continue
+    const parts = words.map(word => {
+      const value = word.replace(/^0+/, '')
+      return value ? '0{0,' + (4 - value.length) + '}' + value : '0{1,4}'
+    })
+    const forms = [parts.join(':')]
+    // A single contiguous run of zero words may be written as "::".
+    for (let i = 0; i < 8; i++) {
+      for (let j = i; j < 8 && parts[j] === '0{1,4}'; j++) {
+        forms.push(parts.slice(0, i).join(':') + '::' + parts.slice(j + 1).join(':'))
+      }
+    }
+    ipv6Aliases.push(new RegExp('^(' + forms.join('|') + ')$'))
+  }
   const privateHost = /(^|[.])(local|localhost)$|^(0|10|127|169[.]254|172[.](1[6-9]|2[0-9]|3[01])|192[.]168|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.]/
   function eligible(node: Entry): boolean {
     if (!node) return false
@@ -31,12 +59,12 @@ function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
     if (typeof name !== 'string' || !name.trim() || statusName.test(name) || /^(DIRECT|REJECT|COMPATIBLE|PASS|GLOBAL)$/i.test(name)) return false
     if (node['dialer-proxy'] || !protocols.has(String(node.type))) return false
     const host = String(node.server || '').toLowerCase().replace(/^\[|\]$|\.$/g, '')
-    if (!host || host === endpoint || privateHost.test(host) || /[\s/@#%]/.test(host)) return false
+    if (!host || endpoints.has(host) || privateHost.test(host) || /[\s/@#%]/.test(host)) return false
     if (/^[0-9.]+$/.test(host)) {
       const fields = host.split('.')
       if (fields.length !== 4 || +fields[0] >= 224 || fields.some(part => !/^(0|[1-9]\d{0,2})$/.test(part) || +part > 255)) return false
     }
-    if (host.includes(':') && !/^[23][0-9a-f]{3}:[0-9a-f:]+$/.test(host)) return false
+    if (host.includes(':') && (!/^[23][0-9a-f]{3}:[0-9a-f:]+$/.test(host) || ipv6Aliases.some(re => re.test(host)))) return false
     const port = Number(node.port)
     return Number.isInteger(port) && port > 0 && port <= 65535
   }
@@ -54,7 +82,7 @@ function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
     if (source.type === 'http') return /^https?:\/\/\S+$/i.test(String(source.url))
     return source.type === 'file' && typeof source.path === 'string' && !!source.path.trim()
   })
-  return { nodes, use, excluded, endpoint, privateHost, eligible }
+  return { nodes, use, excluded, endpoints, ipv6Aliases, privateHost, eligible }
 }
 
 function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry {
@@ -81,21 +109,23 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
   const stampKey = 'x-proxy-chain-studio'
   const stamp = config[stampKey] as Stamp | undefined
   const previous = stamp && /^PCS(?: \d+)? · $/.test(stamp.prefix) ? stamp : undefined
-  const occupied = new Set([
-    ...proxies.map(node => node.name),
-    ...groups.map(group => group.name),
-    ...Object.keys(providers),
-    ...Object.keys(tables),
-  ])
-
-  // A profile can already have a group called PCS · 中转选择. Allocate one
-  // namespace and remember it when the exported YAML is edited and reimported.
-  const labels = ['中转选择', '手动选择', '自动优选', '故障切换', '固定出口', '落地节点', 'TCP', 'UDP']
-  let prefix = 'PCS · '
+  const common = ['中转选择', '手动选择', '自动优选', '故障切换']
+  const staleGroups = new Set<string>()
+  const staleRules = new Set<string>()
   if (previous) {
-    prefix = previous.prefix
+    const prefix = previous.prefix
+    for (const label of [...common, '固定出口']) staleGroups.add(prefix + label)
+    delete providers[prefix + '落地节点']
     for (const source of previous.sources || []) {
-      if (source.startsWith(prefix + '中转源 ')) delete providers[source]
+      if (!source.startsWith(prefix)) continue
+      const label = source.slice(prefix.length)
+      const numbered = /^落地节点 (\d+)$/.exec(label)
+      if (numbered) staleGroups.add(prefix + '固定出口 ' + numbered[1])
+      if (numbered || label.startsWith('中转源 ')) delete providers[source]
+    }
+    for (const network of ['UDP', 'TCP']) {
+      delete tables[prefix + network]
+      staleRules.add('SUB-RULE,(NETWORK,' + network.toLowerCase() + '),' + prefix + network)
     }
     for (const [key, value] of Object.entries(record(previous.policy))) {
       if (value === null) delete policy[key]
@@ -103,27 +133,36 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     }
     if (previous.directFollow === null) delete dns['direct-nameserver-follow-policy']
     else if (previous.directFollow !== undefined) dns['direct-nameserver-follow-policy'] = previous.directFollow
-  } else {
-    let serial = 1
-    while (labels.some(label => occupied.has(prefix + label))) {
-      prefix = 'PCS ' + ++serial + ' · '
-    }
   }
+
+  // Re-check the whole namespace on reimport: adding an exit can now collide
+  // with a pre-existing "固定出口 2" even if the old single-exit plan did not.
+  const keptGroups = groups.filter(group => !staleGroups.has(String(group.name)))
+  const occupied = new Set([
+    ...proxies.map(node => node.name),
+    ...keptGroups.map(group => group.name),
+    ...Object.keys(providers),
+    ...Object.keys(tables),
+  ])
+  const exits = [plan.exit, ...(plan.extraExits ?? [])].map((exit, index) => {
+    const suffix = index === 0 ? '' : ' ' + (index + 1)
+    return { exit, group: '固定出口' + suffix, provider: '落地节点' + suffix }
+  })
+  const labels = [...common, 'TCP', 'UDP', ...exits.flatMap(item => [item.group, item.provider])]
+  let prefix = previous?.prefix ?? 'PCS · '
+  let serial = 1
+  while (labels.some(label => occupied.has(prefix + label))) prefix = 'PCS ' + ++serial + ' · '
+  for (const label of labels) occupied.add(prefix + label)
   const relay = prefix + '中转选择'
   const manual = prefix + '手动选择'
   const auto = prefix + '自动优选'
   const fallback = prefix + '故障切换'
-  const fixed = prefix + '固定出口'
-  const provider = prefix + '落地节点'
-  const managed = new Set([relay, manual, auto, fallback, fixed])
-  delete providers[provider]
-
-  const { nodes, use, excluded, endpoint, privateHost, eligible } = pick(plan, proxies, providers)
+  const { nodes, use, excluded, endpoints, ipv6Aliases, privateHost, eligible } = pick(plan, proxies, providers)
   const available = !!(nodes.length || use.length)
 
-  // The exit lives in its own provider, outside all original static proxy lists.
+  // Each exit lives in its own provider, outside all original static proxy lists.
   // Freeze wildcard provider membership before adding it, including health checks.
-  const originalGroups = groups.filter(group => !managed.has(String(group.name))).map(group => {
+  const originalGroups = keptGroups.map(group => {
     if (!group['include-all'] && !group['include-all-providers']) return group
     const copy: Entry = { ...group, use: Object.keys(providers).sort() }
     if (group['include-all']) copy['include-all-proxies'] = true
@@ -154,7 +193,8 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
         const host = '(.server // "" | tostring | downcase | sub("^[[]|[]]$|[.]$"; ""))'
         const invalid = [
           '(."dialer-proxy" // "") != ""',
-          host + ' == ' + JSON.stringify(endpoint),
+          ...Array.from(endpoints, endpoint => host + ' == ' + JSON.stringify(endpoint)),
+          ...ipv6Aliases.map(re => '(' + host + ' | test(' + JSON.stringify(re.source) + '))'),
           '(' + host + ' | test(' + JSON.stringify(privateHost.source) + '))',
           '((' + host + ' | contains(":")) and (' + host + ' | test("^[23][0-9a-f]{3}:[0-9a-f:]+$") | not))',
         ]
@@ -188,37 +228,56 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
       { name: manual, type: 'select', ...candidates, 'default-selected': plan.manualNode },
       { name: auto, type: 'url-test', ...candidates, ...check, tolerance: 100 },
       { name: fallback, type: 'fallback', ...candidates, ...check },
-      { name: fixed, type: 'select', use: [provider], 'empty-fallback': 'REJECT' },
     )
-    const exit = plan.exit
-    providers[provider] = {
-      type: 'inline',
-      payload: [{
-        ...exit,
-        name: prefix + exit.name,
-        type: exit.type === 'https' ? 'http' : exit.type,
-        ...(exit.type === 'https' ? { tls: true } : {}),
-        'dialer-proxy': relay,
-        udp: false,
-      }],
+    for (const item of exits) {
+      const { exit } = item
+      const provider = prefix + item.provider
+      const group = prefix + item.group
+      let name = prefix + exit.name
+      while (occupied.has(name)) name += ' ·'
+      occupied.add(name)
+      added.push({ name: group, type: 'select', use: [provider], 'empty-fallback': 'REJECT' })
+      if (item !== exits[0]) sources.push(provider)
+      providers[provider] = {
+        type: 'inline',
+        payload: [{
+          ...exit,
+          name,
+          type: exit.type === 'https' ? 'http' : exit.type,
+          ...(exit.type === 'https' ? { tls: true } : {}),
+          'dialer-proxy': relay,
+          udp: false,
+        }],
+      }
     }
   }
+
+  // One-based assignments. Missing entries use exit 1, but a broken explicit
+  // binding cannot silently transfer a protected service to a different exit.
+  const bindings = record(plan.domainExits)
+  const routes = plan.aiDomains.map(host => {
+    const index = Object.prototype.hasOwnProperty.call(bindings, host) ? bindings[host] : 1
+    const exit = typeof index === 'number' && Number.isInteger(index) ? exits[index - 1] : undefined
+    return { host, target: available && exit ? prefix + exit.group : 'REJECT' }
+  })
+  // A child domain may have a separate exit from its parent. DNS also picks
+  // the most specific suffix, so make the TCP first-match order agree.
+  if (Object.keys(bindings).length) routes.sort((a, b) => b.host.length - a.host.length)
 
   // Explicit UDP rejection is necessary: a TCP-only policy can otherwise be
   // skipped by Mihomo and a later subscription rule could match that packet.
   const dispatch: string[] = []
   for (const network of ['UDP', 'TCP']) {
     const table = prefix + network
-    const destination = network === 'TCP' && available ? fixed : 'REJECT'
     tables[table] = [
-      ...plan.aiDomains.map(host => 'DOMAIN-SUFFIX,' + host + ',' + destination),
+      ...routes.map(({ host, target }) => 'DOMAIN-SUFFIX,' + host + ',' + (network === 'TCP' ? target : 'REJECT')),
       ...plan.intranetDomains.map(host => 'DOMAIN-SUFFIX,' + host + ',DIRECT'),
       ...plan.intranetCidrs.map(cidr => (cidr.includes(':') ? 'IP-CIDR6,' : 'IP-CIDR,') + cidr + ',DIRECT,no-resolve'),
     ]
     dispatch.push('SUB-RULE,(NETWORK,' + network.toLowerCase() + '),' + table)
   }
   config.mode = 'rule'
-  config.rules = [...dispatch, ...originalRules.filter(rule => !dispatch.includes(rule))]
+  config.rules = [...dispatch, ...originalRules.filter(rule => !staleRules.has(rule))]
   config['sub-rules'] = tables
   config['proxy-providers'] = providers
   config['proxy-groups'] = [...originalGroups, ...added]
@@ -230,8 +289,9 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     for (const host of plan.intranetDomains) overrides['+.' + host] = plan.intranetDns
   }
   if (plan.aiDns) {
-    const target = available ? plan.aiDns + '#' + fixed : 'rcode://refused'
-    for (const host of plan.aiDomains) overrides['+.' + host] = target
+    for (const { host, target } of routes) {
+      overrides['+.' + host] = target === 'REJECT' ? 'rcode://refused' : plan.aiDns + '#' + target
+    }
   }
   const overwritten: Entry = Object.create(null)
   const nextStamp: Stamp = { prefix, policy: overwritten, sources }

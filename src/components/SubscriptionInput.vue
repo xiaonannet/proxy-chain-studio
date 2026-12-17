@@ -64,7 +64,7 @@ defineExpose({ pull, edit })
 </script>
 
 <template>
-  <form class="online" @submit.prevent="pull(url)">
+  <form class="online" autocomplete="off" @submit.prevent="pull(url)">
     <div v-if="loading" class="loading" role="status">
       <LoaderCircle class="spin"/>正在拉取和解析订阅…
       <button type="button" class="link" @click="reset">取消拉取</button>
@@ -73,7 +73,7 @@ defineExpose({ pull, edit })
       <div class="input-line">
         <div class="subscription">
           <Link2 class="link-icon"/>
-          <input ref="input" v-model.trim="url" :type="reveal ? 'text' : 'password'" inputmode="url" placeholder="粘贴机场提供的 HTTPS 订阅链接"
+        <input ref="input" v-model.trim="url" :type="reveal ? 'text' : 'password'" inputmode="url" placeholder="粘贴机场提供的 HTTPS 订阅链接"
             aria-label="订阅链接" autocapitalize="off" autocomplete="off" spellcheck="false" @input="error = ''">
           <button v-if="url" type="button" class="icon" :aria-label="reveal ? '隐藏链接' : '显示链接'"
             @click="reveal = !reveal"><EyeOff v-if="reveal"/><Eye v-else/></button>
@@ -91,7 +91,7 @@ defineExpose({ pull, edit })
         <span>原有内容已保留</span>
         <button type="button" class="link" @click="reset">继续使用原配置</button>
       </div>
-      <small v-else-if="!error">浏览器直接向服务商拉取，订阅链接仅留在本页。</small>
+      <small v-else-if="!error">点击拉取后，浏览器只向订阅服务商请求数据。链接保存在本页内存中。</small>
       <button v-else type="button" class="link cancel" @click="reset">取消导入</button>
     </template>
   </form>

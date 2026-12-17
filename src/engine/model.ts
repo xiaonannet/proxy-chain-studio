@@ -7,6 +7,10 @@ export interface Plan {
     username: string
     password: string
   }
+  /** Exit 1 is the original exit. Extra exits start at 2. */
+  extraExits?: Plan['exit'][]
+  /** A normalized protected suffix maps to exactly one fixed exit. Unlisted suffixes use exit 1. */
+  domainExits?: Record<string, number>
   relayMode: 'auto' | 'fallback' | 'manual'
   manualNode: string
   relayNames: string[]

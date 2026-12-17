@@ -11,6 +11,25 @@ const vmess = {
 }
 
 describe('plain provider node lists', () => {
+  it('accepts duplicate SNI aliases and unused multi on TCP without weakening gRPC validation', () => {
+    const key = Buffer.alloc(32, 4).toString('base64url')
+    const base = 'vless://' + id + '@' + address + '?mode=multi&security=reality&encryption=none&type=tcp' +
+      '&flow=xtls-rprx-vision&pbk=' + key + '&sid=1a2b&sni=example.org&servername=example.org&spx=%2F&fp=chrome'
+    const list = parseNodeList([
+      base + '#剩余流量', base + '#下次重置', base + '#套餐到期', base + '#Tokyo',
+      base.replace('sni=example.org&', '') + '#Sydney',
+      base.replace('servername=example.org', 'servername=other.test') + '#Conflict',
+      base.replace('type=tcp&flow=xtls-rprx-vision', 'type=grpc') + '#Unsupported',
+    ].join('\n'))!
+    expect(list.names).toEqual(['Tokyo', 'Sydney'])
+    expect(list.notices).toBe(3)
+    expect(list.skipped).toBe(2)
+    expect(list.yaml).not.toContain('流量')
+    for (const proxy of parse(list.yaml).proxies) {
+      expect(proxy).toMatchObject({ type: 'vless', tls: true, network: 'tcp', servername: 'example.org',
+        flow: 'xtls-rprx-vision', 'reality-opts': { 'public-key': key, 'short-id': '1a2b' } })
+    }
+  })
   it('leaves complete configs alone', () => {
     expect(parseNodeList('proxies: []\nrules: [MATCH,DIRECT]')).toBeUndefined()
     expect(parseNodeList('[Rule]\nFINAL,PROXY')).toBeUndefined()

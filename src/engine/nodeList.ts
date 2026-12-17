@@ -107,7 +107,8 @@ function proxyOptions(type: string, auth: string, params: URLSearchParams): Opti
   }
   const verification = ['allowInsecure', 'insecure', 'skip-cert-verify']
   for (const name of verification) requireValid(['', 'false', '0'].includes(query(name)))
-  const sni = query('sni') || query('peer')
+  const sni = query('sni') || query('peer') || query('servername')
+  if (query('servername')) requireValid(query('servername').toLowerCase() === sni.toLowerCase())
   if (type === 'hysteria2') {
     checkParams(params, [...verification, 'sni', 'obfs', 'obfs-password', 'alpn'])
     const obfs = query('obfs')
@@ -119,10 +120,12 @@ function proxyOptions(type: string, auth: string, params: URLSearchParams): Opti
   }
   requireValid(type === 'trojan' || type === 'vless')
   const shared = ['security', 'type', 'sni', 'peer', 'alpn', 'fp', 'headerType', 'host', 'path', 'serviceName', 'mode']
-  const vless = ['encryption', 'pbk', 'sid', 'spx', 'flow', 'packetEncoding']
+  const vless = ['encryption', 'pbk', 'sid', 'spx', 'flow', 'packetEncoding', 'servername']
   checkParams(params, [...verification, ...shared, ...(type === 'vless' ? vless : [])])
-  requireValid(['', 'none'].includes(query('headerType')) && ['', 'gun'].includes(query('mode')))
   const network = query('type') || 'tcp'
+  // Some providers emit the gRPC mode on TCP links, where it has no effect.
+  const tcpDefault = type === 'vless' && network === 'tcp' && query('mode') === 'multi'
+  requireValid(['', 'none'].includes(query('headerType')) && (tcpDefault || ['', 'gun'].includes(query('mode'))))
   const security = query('security')
   const tls = tlsFields(sni, query('alpn'), query('fp'), type === 'trojan' ? 'sni' : 'servername')
   const net = transport(network, query('host'), network === 'grpc' ? query('serviceName') : query('path'))
@@ -190,9 +193,14 @@ export function parseNodeList(text: string) {
   const proxies: ProxyEntry[] = []
   const names = new Set<string>()
   const counts = new Map<string, number>()
+  let notices = 0
   for (const line of lines) {
     try {
       const proxy = parseLink(line)
+      if (/剩余|剩餘|流量|到期|过期|過期|套餐|重置|有效期|官网|官網|traffic remaining|reset in|expires?\b/i.test(proxy.name)) {
+        notices++
+        continue
+      }
       const base = proxy.name || proxy.type.toUpperCase() + ' ' + (proxies.length + 1)
       let count = counts.get(base) || 1
       proxy.name = base
@@ -213,5 +221,5 @@ export function parseNodeList(text: string) {
     'proxy-groups': [{ name: groupName, type: 'select', proxies: [...names] }],
     rules: ['MATCH,' + groupName],
   }, { lineWidth: 0 })
-  return { yaml, names: [...names], skipped: lines.length - proxies.length }
+  return { yaml, names: [...names], skipped: lines.length - proxies.length - notices, notices }
 }

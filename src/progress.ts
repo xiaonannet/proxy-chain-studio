@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import type { Client } from './engine/model'
-import { exitNode, routes, validateRelays, validateRouting } from './engine/inputs'
+import { routes, validateExits, validateRelays, validateRouting } from './engine/inputs'
 import { parseConfig } from './engine/mihomo'
 import { parseSections, checkNodeName, shadowrocketConf } from './engine/shadowrocket'
 import { active, candidates, client, original, plan, rocket } from './studio'
@@ -70,8 +70,9 @@ export const stepErrors = computed(() => {
   })
   const exit = validationMessage(() => {
     if (rocket.value && !data.exit.name.trim()) throw new Error('请填写小火箭首页的落地节点备注。')
-    const node = exitNode(data.exit, client.value)
-    if (rocket.value) {
+    const landings = validateExits({ ...data }, client.value)
+    if (!rocket.value) return
+    for (const node of landings) {
       checkNodeName(node.name)
       if (data.relayNames.some(name => name.toLowerCase() === node.name.toLowerCase())) {
         throw new Error('中转和落地不能是同一个节点，请检查备注。')

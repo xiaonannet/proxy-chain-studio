@@ -35,15 +35,18 @@ function pendingFetch() {
 }
 
 describe('public egress query', () => {
-  it('only queries the fixed endpoint, without credentials, cache or referrer', async () => {
+  it.each([
+    [false, 'https://api64.ipify.org/?format=json'],
+    [true, 'https://api.ipify.org/?format=json'],
+  ] as const)('only queries the fixed endpoint, without credentials, cache or referrer (secondary=%s)', async (secondary, url) => {
     vi.useFakeTimers()
     const fetch = vi.fn(async () => {
       vi.advanceTimersByTime(125)
       return Response.json({ ip: '2001:db8:0::5' })
     })
     vi.stubGlobal('fetch', fetch)
-    const result = await checkEgress(new AbortController().signal)
-    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://api64.ipify.org/?format=json', {
+    const result = await checkEgress(new AbortController().signal, secondary)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(url, {
       cache: 'no-store', credentials: 'omit', mode: 'cors', referrerPolicy: 'no-referrer',
       redirect: 'error', signal: expect.any(AbortSignal),
     })
@@ -73,7 +76,7 @@ describe('public egress query', () => {
     vi.useFakeTimers()
     const fetch = pendingFetch()
     const query = checkEgress(new AbortController().signal)
-    vi.advanceTimersByTime(8000)
+    vi.advanceTimersByTime(15000)
     await expect(query).rejects.toThrow(/超时/)
     expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
     expect(vi.getTimerCount()).toBe(0)

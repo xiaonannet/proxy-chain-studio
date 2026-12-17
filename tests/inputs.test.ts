@@ -61,6 +61,36 @@ describe('imported plans', () => {
 })
 
 describe('node links', () => {
+  it.each(['socks5://', 'SOCKS5://', ''])('imports provider credentials without copying them into the alias #%#', prefix => {
+    const node = parseProxyUrl(prefix + '192.0.2.23:42000:demo-user:synthetic-pass')
+    expect(node).toEqual({
+      type: 'socks5', name: '住宅出口', server: '192.0.2.23', port: 42000,
+      username: 'demo-user', password: 'synthetic-pass',
+    })
+  })
+  it('decodes each provider field once and keeps credentials separate from the host', () => {
+    const expected = {
+      type: 'socks5', name: '住宅出口', server: '2001:db8::1', port: 1080,
+      username: 'sample@user', password: 'p:a#b/1?+%23',
+    }
+    expect(parseProxyUrl('[2001:db8::01]:1080:sample%40user:p%3Aa%23b%2F1%3F+%2523')).toEqual(expected)
+    expect(parseProxyUrl('socks5://sample%40user:p%3Aa%23b%2F1%3F+%2523@[2001:db8::01]:1080')).toEqual(expected)
+    expect(parseProxyUrl('https://user:pass@exit.test/')).toMatchObject({ name: '住宅出口', port: 443 })
+    expect(parseProxyUrl('http://user:pass@exit.test/#HQ')).toMatchObject({ name: 'HQ', port: 80 })
+  })
+  it.each([
+    'socks5://exit.test:65536:demo:private', 'exit.test:0:demo:private', 'exit.test:1e3:demo:private',
+    'socks5://exit.test:1080::private', 'socks5://exit.test:1080:private:', 'private:1080:demo',
+    'socks5://exit.test:1080:demo:private:extra', 'https://exit.test:1080:demo:private',
+    'exit.test:1080:demo:private%ZZ', 'socks5://exit.test:1080:demo:private%0Ainjection',
+    'socks5://exit.test:1080:demo:private@other.test', 'exit.test:1080:demo:private#suffix',
+    'socks5://[2001:db8::1]:1080:demo:private@other.test', 'socks5://exit.test:1080:private@other.test:1234',
+    'exit.test:1080:demo:private/other', 'exit.test:1080:demo:private?q=1',
+    '2001:db8::1:1080:demo:private', '[2001:db8:::1]:1080:demo:private',
+  ])('fails closed on invalid or ambiguous provider input #%#', text => {
+    expect(() => parseProxyUrl(text)).toThrow()
+    expect(() => parseProxyUrl(text)).not.toThrow(/private|demo|exit\.test/)
+  })
   it('decodes authentication and IPv6 endpoints, including a custom alias', () => {
     expect(parseProxyUrl('socks5://a%40b:p%3Aa%2Fs@[2001:db8::01]:65535#%E6%B5%8B%E8%AF%95')).toEqual({
       type: 'socks5', username: 'a@b', password: 'p:a/s', server: '2001:db8::1', port: 65535, name: '测试',

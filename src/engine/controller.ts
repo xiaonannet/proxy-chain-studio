@@ -12,6 +12,43 @@ export interface ChainInfo {
   mode: string
 }
 
+export interface ChainOption {
+  group: string
+  index: number
+  chain?: ChainInfo
+}
+
+// Measurements are only comparable within the same set of client bindings.
+export function sameBindings(before: ChainOption[], after: ChainOption[]) {
+  return before.length === after.length && before.every((option, i) => {
+    const next = after[i]
+    if (option.group !== next.group || option.index !== next.index) return false
+    const a = option.chain
+    const b = next.chain
+    if (!a || !b) return a === b
+    return a.exit === b.exit && a.relay === b.relay && a.mode === b.mode
+      && a.nodes.length === b.nodes.length
+      && a.nodes.every((name, j) => name === b.nodes[j] && a.nodeProviders[name] === b.nodeProviders[name])
+  })
+}
+
+export type DelayResult = number | string
+
+export function summarizeDelays(results: Iterable<DelayResult>) {
+  let min = Infinity
+  let max = 0
+  let successes = 0
+  let failures = 0
+  for (const value of results) {
+    if (typeof value === 'number') {
+      successes++
+      min = Math.min(min, value)
+      max = Math.max(max, value)
+    } else failures++
+  }
+  return { min: successes ? min : undefined, max, successes, failures }
+}
+
 type Entry = Record<string, unknown>
 
 function record(value: unknown): Entry {
@@ -71,6 +108,7 @@ async function read(controller: Controller, path: string, signal: AbortSignal, t
 }
 
 const builtIn = /^(?:DIRECT|REJECT(?:-?DROP)?|COMPATIBLE|PASS(?:-?RULE)?|DNS|REMATCH|GLOBAL)$/i
+const fixedGroup = /^(PCS(?: \d+)? · )固定出口(?: ([2-9]|[1-9]\d+))?$/
 
 function members(group: Entry): string[] {
   return Array.isArray(group.all) ? group.all.filter(name => typeof name === 'string' && name.trim()) : []
@@ -89,25 +127,17 @@ function leaf(proxy: Entry) {
 
 // /proxies only carries top-level nodes. Provider members require the
 // provider-scoped healthcheck endpoint, even when listed in a selector.
-function matchChain(group: string, proxies: Entry, providers: Entry) {
-  const prefix = group.slice(0, -'固定出口'.length)
-  const fixed = record(proxies[group])
-  const exit = selected(fixed)
+function relayInfo(prefix: string, proxies: Entry, providers: Entry) {
   const selector = prefix + '中转选择'
   const relayGroup = record(proxies[selector])
   const strategy = selected(relayGroup)
   const manual = record(proxies[prefix + '手动选择'])
   const relay = selected(record(proxies[strategy]))
-  if (fixed.type !== 'Selector' || members(fixed).length !== 1 || !exit.startsWith(prefix)) return
   if (relayGroup.type !== 'Selector' || manual.type !== 'Selector' || !relay) return
   if (!['自动优选', '故障切换', '手动选择'].some(mode => strategy === prefix + mode)) return
 
-  const landing = record(providers[prefix + '落地节点']).proxies
-  const target = Array.isArray(landing) && landing.length === 1 ? record(landing[0]) : record(proxies[exit])
-  if (target.name !== exit || target['dialer-proxy'] !== selector || !/^(socks5|https?)$/i.test(String(target.type))) return
-
   const nodeProviders: Record<string, string> = Object.create(null)
-  const allowed = new Set(members(manual).filter(name => name !== exit && !builtIn.test(name)))
+  const allowed = new Set(members(manual).filter(name => !builtIn.test(name)))
   const nodes = new Set<string>()
   for (const name of allowed) {
     if (leaf(record(proxies[name]))) nodes.add(name)
@@ -127,23 +157,70 @@ function matchChain(group: string, proxies: Entry, providers: Entry) {
     }
   }
   if (!nodes.has(relay)) return
-  return { group, exit, relay, nodes: [...allowed].filter(name => nodes.has(name)), nodeProviders }
+  return { relay, nodes: [...allowed].filter(name => nodes.has(name)), nodeProviders }
 }
 
-export async function readChain(controller: Controller, signal: AbortSignal): Promise<ChainInfo> {
+function boundExit(prefix: string, option: ChainOption, proxies: Entry, providers: Entry) {
+  const fixed = record(proxies[option.group])
+  const exit = selected(fixed)
+  if (fixed.type !== 'Selector' || members(fixed).length !== 1 || !exit.startsWith(prefix)) return
+  const suffix = option.index === 1 ? '' : ' ' + option.index
+  const provider = providers[prefix + '落地节点' + suffix]
+  let target: Entry
+  if (provider === undefined) {
+    // A legacy, unnumbered group may reference a top-level landing node.
+    if (option.index !== 1) return
+    target = record(proxies[exit])
+  } else {
+    const entries = record(provider).proxies
+    if (!Array.isArray(entries) || entries.length !== 1) return
+    target = record(entries[0])
+  }
+  if (target.name !== exit || target['dialer-proxy'] !== prefix + '中转选择') return
+  if (/^(socks5|https?)$/i.test(String(target.type))) return exit
+}
+
+export async function readChainOptions(controller: Controller, signal: AbortSignal): Promise<ChainOption[]> {
   const proxies = record((await read(controller, '/proxies', signal)).proxies)
-  const groups = Object.keys(proxies).filter(name => /^PCS(?: \d+)? · 固定出口$/.test(name))
-  if (!groups.length) throw new Error('未找到 PCS 固定出口，请先在客户端启用生成的配置并检查中转节点。')
+  const namespaces = new Map<string, ChainOption[]>()
+  for (const group of Object.keys(proxies)) {
+    const match = fixedGroup.exec(group)
+    if (!match) continue
+    const index = Number(match[2] ?? 1)
+    if (!Number.isSafeInteger(index)) continue
+    const options = namespaces.get(match[1]) ?? []
+    options.push({ group, index })
+    namespaces.set(match[1], options)
+  }
+  if (!namespaces.size) throw new Error('未找到 PCS 固定出口，请先在客户端启用生成的配置并检查中转节点。')
   const [metadata, settings] = await Promise.all([
     read(controller, '/providers/proxies', signal),
     read(controller, '/configs', signal),
   ])
   const providers = record(metadata.providers)
-  const chains = groups.map(group => matchChain(group, proxies, providers)).filter(chain => !!chain)
-  if (!chains.length) throw new Error('未找到有效的 PCS 代理链，请检查落地绑定和中转选择是否可用。')
-  if (chains.length > 1) throw new Error('检测到多条 PCS 代理链，请仅启用一套配置后重新检测。')
-  const mode = String(settings.mode || '').toLowerCase()
-  return { ...chains[0], mode: ['rule', 'global', 'direct'].includes(mode) ? mode : 'unknown' }
+  const currentMode = String(settings.mode || '').toLowerCase()
+  const mode = ['rule', 'global', 'direct'].includes(currentMode) ? currentMode : 'unknown'
+  let matched: ChainOption[] | undefined
+  for (const [prefix, options] of namespaces) {
+    const shared = relayInfo(prefix, proxies, providers)
+    if (!shared) continue
+    for (const option of options) {
+      const exit = boundExit(prefix, option, proxies, providers)
+      if (exit && !shared.nodes.includes(exit)) option.chain = { ...shared, group: option.group, exit, mode }
+    }
+    if (!options.some(option => option.chain)) continue
+    if (matched) throw new Error('检测到多套 PCS 配置，请仅启用一套配置后重新检测。')
+    matched = options
+  }
+  if (!matched) throw new Error('未找到有效的 PCS 代理链，请检查落地绑定和中转选择是否可用。')
+  return matched.sort((a, b) => a.index - b.index)
+}
+
+export async function readChain(controller: Controller, signal: AbortSignal, index = 1): Promise<ChainInfo> {
+  const options = await readChainOptions(controller, signal)
+  const chain = options.find(option => option.index === index)?.chain
+  if (!chain) throw new Error('选定的落地不存在或不可用，请核对客户端绑定。')
+  return chain
 }
 
 export async function measureDelay(controller: Controller, name: string, signal: AbortSignal, provider?: string): Promise<number> {
@@ -151,12 +228,13 @@ export async function measureDelay(controller: Controller, name: string, signal:
   const path = provider === undefined
     ? '/proxies/' + segment(name) + '/delay'
     : '/providers/proxies/' + segment(provider) + '/' + segment(name) + '/healthcheck'
+  const timeout = fixedGroup.test(name) ? 15000 : 8000
   const query = new URLSearchParams({
     url: 'https://www.gstatic.com/generate_204',
-    timeout: '8000',
+    timeout: String(timeout),
     expected: '204',
   })
-  const { delay } = await read(controller, path + '?' + query, signal, 10000)
+  const { delay } = await read(controller, path + '?' + query, signal, timeout + 2000)
   if (typeof delay !== 'number' || !Number.isSafeInteger(delay) || delay < 1) {
     throw new Error('控制器未返回有效延迟。')
   }
