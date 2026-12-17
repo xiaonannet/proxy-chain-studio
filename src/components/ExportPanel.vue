@@ -160,6 +160,7 @@ watch([page, url, output], async ([view, address, data], _, cleanup) => {
           <div class="instructions">
             <b>如何导入</b>
             <ol v-if="output.client === 'verge'">
+              <li>请先在客户端添加并选中用于中转的订阅。</li>
               <li>复制脚本，打开 Clash Verge Rev 的「订阅 → 全局扩展脚本」。</li>
               <li>粘贴并保存，启用规则模式。在「PCS · 中转选择」中切换中转策略。</li>
             </ol>

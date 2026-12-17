@@ -1,52 +1,76 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Cat, Check, CircleAlert, ClipboardPaste, FileCheck2, FileUp, Pencil, Rocket, ServerCog, UploadCloud } from 'lucide-vue-next'
-import { checkSource, sourceInfo as summary } from '../progress'
-import { active, client, clients, original, rocket } from '../studio'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Cat, Check, CircleAlert, ClipboardPaste, FileCheck2, FileUp, Link2, Pencil, RefreshCw, Rocket,
+  ServerCog, UploadCloud } from 'lucide-vue-next'
+import { sourceInfo as summary } from '../progress'
+import { active, client, clients, original, rocket, sourceKey } from '../studio'
+import { applyImport, removeImport } from '../importSource'
+import { decodeSubscription } from '../engine/subscription'
+import SubscriptionInput from './SubscriptionInput.vue'
 
 const emit = defineEmits<{ busy: [value: boolean] }>()
 const icons = { verge: Cat, mihomo: ServerCog, shadowrocket: Rocket }
-const tips = {
-  verge: '脚本会读取 Clash Verge 当前订阅，可直接进入下一步。导入 YAML 后可按名称勾选中转节点。',
-  mihomo: '导入完整的 Clash 或 Mihomo YAML，保留原有节点、策略组和分流规则。',
-  shadowrocket: '导入已有配置可保留原规则。也可以直接下一步，填写小火箭首页的中转节点备注。',
-}
+const shortNames = { verge: 'Clash Verge', mihomo: 'Mihomo', shadowrocket: '小火箭' }
+const methods = [
+  { id: 'url', title: '订阅链接', icon: Link2 },
+  { id: 'file', title: '本地文件', icon: FileUp },
+  { id: 'text', title: '粘贴文本', icon: ClipboardPaste },
+] as const
+type Method = typeof methods[number]['id']
+const method = ref<Method>('url')
+const online = ref<InstanceType<typeof SubscriptionInput>>()
 const picker = ref<HTMLInputElement>()
-const editor = ref<HTMLTextAreaElement>()
-const editing = ref(false)
+const draft = ref('')
 const dragging = ref(false)
 const reading = ref(false)
+const onlineBusy = ref(false)
 const readError = ref('')
-const fileName = ref('')
 const hasSource = computed(() => !!original.value.trim())
-const accepted = computed(() => rocket.value ? '.conf,.txt' : '.yaml,.yml,.txt')
+const names = computed(() => rocket.value ? active.value.rocketCandidates : [])
+const currentSource = computed(() => active.value.sources[sourceKey.value])
+const imported = computed(() => {
+  const result = []
+  const info = currentSource.value
+  if (hasSource.value) {
+    const stats = [summary.value.nodeCount + ' 个节点']
+    if (summary.value.providerCount) stats.push(summary.value.providerCount + ' 个提供器')
+    if (!info?.fromList) stats.push(summary.value.ruleCount + ' 条规则')
+    result.push({ key: sourceKey.value, info, title: info?.fromList ? '节点订阅' : '配置', stats, error: summary.value.error } as const)
+  }
+  if (names.value.length) {
+    result.push({ key: 'names' as const, info: active.value.sources.names, title: '节点订阅', stats: [names.value.length + ' 个候选备注'], error: '' })
+  }
+  return result
+})
+const accepted = computed(() => rocket.value ? '.conf,.txt,.yaml,.yml' : '.yaml,.yml,.txt')
+const dirty = computed(() => !!draft.value.trim() && draft.value !== original.value)
 let request = 0
 
-function resetView() {
+const busy = computed(() => reading.value || onlineBusy.value || !!readError.value || dirty.value)
+watch(busy, value => emit('busy', value), { flush: 'sync' })
+function choose(value: Method) {
   request++
-  editing.value = dragging.value = reading.value = false
-  readError.value = fileName.value = ''
-  emit('busy', false)
+  method.value = value
+  dragging.value = reading.value = onlineBusy.value = false
+  draft.value = readError.value = ''
 }
-watch(client, resetView, { flush: 'sync' })
-onBeforeUnmount(resetView)
+watch([active, client], () => choose('url'), { flush: 'sync' })
+onBeforeUnmount(() => { request++; emit('busy', false) })
 
-function update(text: string, name = '') {
-  if (rocket.value) active.value.conf = text
-  else active.value.yaml = text
-  fileName.value = name
-  readError.value = ''
-  emit('busy', false)
+function applyText(text: string, name = '') {
+  try {
+    applyImport(decodeSubscription(text), '', name)
+    draft.value = readError.value = ''
+    if (method.value === 'text') choose('url')
+  } catch (err) {
+    readError.value = (err as Error).message
+  }
 }
-
-function editText() {
-  readError.value = ''
-  emit('busy', false)
-  editing.value = true
-  nextTick(() => editor.value?.focus())
+function discard(key: 'yaml' | 'conf' | 'names') {
+  removeImport(key)
+  choose(method.value)
 }
-
-async function readFiles(files: FileList | null | undefined) {
+async function readFiles(files?: FileList | null) {
   dragging.value = false
   if (!files?.length || reading.value) return
   const file = files[0]
@@ -55,20 +79,12 @@ async function readFiles(files: FileList | null | undefined) {
   const ticket = ++request
   reading.value = true
   readError.value = ''
-  emit('busy', true)
   try {
     if (multiple) readError.value = '一次只能导入一个配置文件。'
-    else if (file.size > 4 * 1024 * 1024) readError.value = '文件过大，请选择 4 MB 以内的配置。'
+    else if (file.size > 4 * 1024 * 1024) readError.value = '请选择 4 MB 以内的文件。'
     else {
       const text = await file.text()
-      if (ticket !== request) return
-      if (!text.trim()) readError.value = '所选文件为空，请检查原始配置。'
-      else if (text.includes('\0')) readError.value = '请选择 UTF-8 编码的文本配置。'
-      else if (hasSource.value) readError.value = checkSource(client.value, text).error
-      if (!readError.value) {
-        update(text, file.name)
-        editing.value = false
-      }
+      if (ticket === request) applyText(text, file.name)
     }
   } catch {
     if (ticket === request) readError.value = '无法读取文件，请重新选择或粘贴配置文本。'
@@ -76,61 +92,80 @@ async function readFiles(files: FileList | null | undefined) {
     if (ticket === request) reading.value = false
   }
 }
+function time(timestamp: number) {
+  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false })
+}
 </script>
 
 <template>
   <div class="source-step">
     <div class="client-options" role="group" aria-label="目标客户端">
       <button v-for="(item, key) in clients" :key="key" type="button" class="client-option"
-        :aria-pressed="client === key" @click="active.client = key">
+        :aria-label="item.label + ' · ' + item.format" :aria-pressed="client === key" @click="active.client = key">
         <span class="client-symbol" :class="key"><component :is="icons[key]"/></span>
-        <span class="client-copy"><b>{{ item.label }}</b><small>{{ item.format }} · .{{ item.extension }}</small></span>
+        <span class="client-copy">
+          <b class="full-name">{{ item.label }}</b><b class="short-name">{{ shortNames[key] }}</b>
+          <small><span class="full-name">{{ item.format }} · </span>.{{ item.extension }}</small>
+        </span>
         <span class="choice"><Check v-if="client === key"/></span>
       </button>
     </div>
 
     <div class="source-heading">
-      <h3>原始配置 <small>{{ client === 'mihomo' ? '必填' : '可选' }}</small></h3>
-      <button v-if="!editing" type="button" class="link" :disabled="reading" @click="editText">
-        <Pencil v-if="hasSource"/><ClipboardPaste v-else/>{{ hasSource ? '编辑原文' : '粘贴文本' }}
-      </button>
-      <button v-else type="button" class="link" @click="editing = false">
-        <FileUp v-if="!hasSource"/>{{ hasSource ? '收起原文' : '改用文件' }}
-      </button>
+      <h3>导入订阅 <small>{{ client === 'mihomo' ? '必填' : '可选' }}</small></h3>
+      <button v-if="hasSource && method !== 'text'" type="button" class="link" :disabled="reading || onlineBusy"
+        @click="choose('text'); draft = original"><Pencil/>编辑原文</button>
     </div>
-    <p class="hint">{{ tips[client] }}</p>
-    <input ref="picker" type="file" hidden :accept="accepted" @change="readFiles(picker?.files)">
-    <textarea v-if="editing && !reading" ref="editor" class="code" rows="6" :value="original" aria-label="原始配置文本"
-      autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="hasSource && !!summary.error"
-      :placeholder="rocket ? '在此粘贴小火箭 .conf 文件内容' : '在此粘贴完整 YAML 配置内容'"
-      @input="update(($event.target as HTMLTextAreaElement).value)"></textarea>
-    <button v-else-if="!hasSource || reading" type="button" class="drop-zone" :class="{ dragging }"
-      :disabled="reading" @click="picker?.click()" @dragover.prevent="dragging = true"
-      @dragleave="dragging = false" @drop.prevent="readFiles($event.dataTransfer?.files)">
-      <UploadCloud/>
-      <b v-if="reading">正在读取文件…</b>
-      <b v-else-if="dragging">松开以导入配置</b>
-      <b v-else>拖放文件到这里，或<span>选择文件</span></b>
-      <small>{{ rocket ? '.conf' : '.yaml / .yml' }} · .txt · 最大 4 MB</small>
-    </button>
+    <div class="mode-tabs" role="group" aria-label="导入来源">
+      <button v-for="entry in methods" :key="entry.id" :aria-pressed="method === entry.id"
+        @click="method !== entry.id && choose(entry.id)"><component :is="entry.icon"/>{{ entry.title }}</button>
+    </div>
+    <SubscriptionInput v-if="method === 'url'" ref="online" @busy="onlineBusy = $event" @file="choose('file')"/>
+    <template v-else-if="method === 'file'">
+      <input ref="picker" type="file" hidden :accept="accepted" @change="readFiles(picker?.files)">
+      <button type="button" class="drop-zone" :class="{ dragging }" :disabled="reading" @click="picker?.click()"
+        @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="readFiles($event.dataTransfer?.files)">
+        <UploadCloud/>
+        <b v-if="reading">正在读取文件…</b>
+        <b v-else-if="dragging">松开以导入配置</b>
+        <b v-else>拖放文件到这里，或<span>选择文件</span></b>
+        <small>{{ rocket ? '.conf · ' : '' }}.yaml / .yml · .txt · 最大 4 MB</small>
+      </button>
+    </template>
+    <template v-else>
+      <textarea v-model="draft" class="code" rows="5" aria-label="原始配置文本" autocomplete="off"
+        autocapitalize="off" spellcheck="false" :placeholder="rocket ? '粘贴小火箭 .conf 配置或订阅节点列表' : '粘贴 Clash YAML、节点列表或 Base64 订阅文本'"
+        @input="readError = ''"></textarea>
+      <div class="line text-actions">
+        <button v-if="hasSource" type="button" class="link" @click="draft = original; readError = ''">查看当前配置</button>
+        <button class="btn" :disabled="!draft.trim() || !dirty" @click="applyText(draft)">解析并应用</button>
+      </div>
+    </template>
     <div v-if="readError" role="alert" class="read-error">
       <span>{{ readError }}</span>
-      <button type="button" class="link" @click="readError = ''; emit('busy', false)">{{ hasSource ? '保留原配置' : '取消导入' }}</button>
+      <button type="button" class="link" @click="choose(method)">{{ hasSource ? '保留原配置' : '取消导入' }}</button>
     </div>
-    <div v-if="hasSource && !reading" class="source-summary" :class="{ invalid: summary.error }" aria-live="polite">
-      <CircleAlert v-if="summary.error"/><FileCheck2 v-else/>
+    <div v-for="item in imported" :key="item.key" class="source-summary" :class="{ invalid: item.error }" aria-live="polite">
+      <CircleAlert v-if="item.error"/><FileCheck2 v-else/>
       <div class="file-details">
-        <b>{{ fileName || (summary.error ? '请检查配置' : '配置已解析') }}</b>
-        <small v-if="summary.error">{{ summary.error }}</small>
-        <small v-else>
-          {{ summary.nodeCount }} 个节点 · <template v-if="!rocket">{{ summary.providerCount }} 个提供器 · </template>{{ summary.ruleCount }} 条原规则
-        </small>
+        <b>{{ item.info?.fileName || (item.info?.url ? item.title + '已拉取' : item.title + '已解析') }}
+          <small v-if="item.info?.url"> · {{ time(item.info.importedAt) }}</small>
+        </b>
+        <small v-if="item.error">{{ item.error }}</small>
+        <small v-else>{{ item.stats.join(' · ') }}<template v-if="item.info?.skipped"> · 跳过 {{ item.info.skipped }} 项</template></small>
       </div>
-      <div class="file-actions">
-        <button type="button" @click="picker?.click()">替换文件</button>
-        <button type="button" @click="update(''); editing = false">移除</button>
+      <div v-if="!busy" class="file-actions">
+        <template v-if="item.info?.url && method === 'url'">
+          <button type="button" @click="online?.pull(item.info.url)"><RefreshCw/>刷新订阅</button>
+          <button type="button" @click="online?.edit()">更换链接</button>
+        </template>
+        <button type="button" @click="discard(item.key)">{{ item.key === 'names' ? '移除列表' : '移除配置' }}</button>
       </div>
     </div>
+    <p class="tip hint" v-if="hasSource && summary.providerCount && !summary.nodeCount">订阅提供器中的节点由客户端加载。下一步可直接选择提供器。</p>
+    <p class="hint tip" v-else-if="client === 'verge'">{{ hasSource ? '下一步可勾选中转节点。请在 Clash Verge 中启用同一订阅。' : '已在 Clash Verge 添加订阅？直接下一步，脚本会读取当前订阅。' }}</p>
+    <p class="hint tip" v-else-if="client === 'mihomo'">{{ currentSource?.fromList ? '当前订阅只有节点，其他流量使用「订阅节点」分组。' : '支持 Clash / Mihomo YAML 和常见节点列表。订阅更新后，请重新拉取并导出。' }}</p>
+    <p class="hint tip" v-else>导入 .conf 可保留原规则。节点订阅只提取备注，仍需在小火箭首页添加同一订阅。</p>
   </div>
 </template>
 
@@ -161,12 +196,12 @@ async function readFiles(files: FileList | null | undefined) {
 .client-copy, .file-details { display: grid; min-width: 0; gap: 3px }
 .client-copy b { font-size: 15px; font-weight: 650 }
 .client-copy small { font-size: 12px }
-.source-heading { display: flex; align-items: center; justify-content: space-between; margin: 26px 0 6px }
+.source-heading { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 11px }
 .source-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px }
 .source-heading small { font-weight: 450; font-size: 12px }
-.drop-zone, .source-summary, .code, .read-error { margin-top: 14px }
+.drop-zone, .source-summary, .code, .read-error { margin-top: 12px }
 .drop-zone {
-  width: 100%; min-height: 143px; padding: 17px 5px; gap: 5px; flex-direction: column;
+  width: 100%; min-height: 112px; padding: 17px 5px; gap: 5px; flex-direction: column;
   border-radius: 12px; border: 1.5px dashed var(--line); background: color-mix(in srgb, var(--soft) 64%, var(--surface));
 }
 .drop-zone > * { pointer-events: none }
@@ -186,14 +221,40 @@ async function readFiles(files: FileList | null | undefined) {
 .source-summary.invalid, .read-error { background: var(--peach); color: var(--action) }
 .read-error { justify-content: space-between }
 .read-error button { white-space: nowrap; text-decoration: underline }
-@container (max-width: 515px) {
-  .client-options { grid-template-columns: minmax(0,1fr); gap: 8px }
-  .client-option { flex-direction: row; justify-content: flex-start; align-items: center; padding: 10px 13px }
+.short-name { display: none }
+.file-details b small { font-size: 12px; font-weight: 450; color: var(--muted) }
+.file-actions svg { width: 14px; height: 14px }
+.file-actions button { gap: 4px }
+@container (max-width: 560px) {
+  .client-options { gap: 7px }
+  .client-option { padding: 12px 4px 9px; gap: 6px; align-items: center; text-align: center }
   .client-copy { gap: 0 }
-  .choice { position: static; margin-left: auto }
+  .client-copy b { font-size: 13px }
+  .client-symbol { width: 34px; height: 34px; border-radius: 10px }
+  .client-symbol svg { width: 21px }
+  .full-name { display: none }
+  .short-name { display: block }
+  .choice { width: 15px; height: 15px; top: 5px; right: 5px }
+  .client-option:not([aria-pressed=true]) .choice { display: none }
   .source-heading { margin-top: 20px }
-  .drop-zone { min-height: 127px }
+  .drop-zone { min-height: 120px }
   .source-summary { flex-wrap: wrap; padding: 13px }
-  .file-actions { width: 100%; justify-content: flex-end }
+  .file-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; gap: 6px 15px }
+  .file-actions button { min-height: 32px }
+}
+@container (max-width: 300px) {
+  .client-copy b { font-size: 11px }
+  .choice { width: 12px; height: 12px; right: 3px }
+}
+.mode-tabs button { min-width: 0 }
+.mode-tabs svg { width: 16px; height: 16px }
+.tip { margin-top: 13px }
+.text-actions { margin-top: 6px; flex-wrap: wrap }
+.text-actions .btn { margin-left: auto }
+.file-details { min-width: 0 }
+@container (max-width: 470px) {
+  .mode-tabs svg { display: none }
+  .mode-tabs button { font-size: 12px }
+  .file-details { min-width: 60% }
 }
 </style>
