@@ -253,13 +253,13 @@ export function relayUnavailable(normalized: Plan) {
   return !nodes.length && !providers.length
 }
 
-export function generate(): Output {
+export function generate(confirmedRocketExits: readonly string[] = []): Output {
   const normalized = validatePlan(plan.value, client.value)
   const source = original.value
   let warning = ''
   let text = ''
   if (rocket.value) {
-    text = shadowrocketConf(normalized, source)
+    text = shadowrocketConf(normalized, source, confirmedRocketExits)
     if (relayUnavailable(normalized)) warning = '未设置中转名称，已阻断全部受保护域名。'
   } else {
     if (client.value === 'mihomo' && !source.trim()) throw new Error('请先导入原始 YAML，以保留原订阅的节点和规则。')

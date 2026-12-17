@@ -49,7 +49,7 @@ const landing = computed(() => {
     if (rocket.value) return { title: '小火箭落地', detail: '请确认首页节点备注' }
     return { title: name.trim() || '固定出口', detail: server ? '请检查地址和认证信息' : '填写服务器地址' }
   }
-  if (rocket.value) return { title: name, detail: '在小火箭内绑定中转' }
+  if (rocket.value) return { title: name, detail: '导出时可预选已绑定的落地' }
   const auth = !!(username && password)
   const title = name.includes(server) ? '固定出口' : name
   return { title, detail: auth ? '地址已隐藏 · 已填认证' : '地址已隐藏 · 无认证', protocol: type.toUpperCase(), auth }

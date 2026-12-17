@@ -7,6 +7,7 @@ import { readTransfer } from '../engine/transfer'
 import { validatePlan } from '../engine/inputs'
 import { vergeScript } from '../engine/mihomo'
 import Modal from './Modal.vue'
+import RocketSetup from './RocketSetup.vue'
 import TransferCode from './TransferCode.vue'
 
 const props = defineProps<{ inline?: boolean }>()
@@ -15,6 +16,8 @@ const received = ref<Output>()
 const loadError = ref('')
 const page = ref<'file' | 'qr' | 'native'>('file')
 const preview = ref(false)
+// A confirmation belongs to this export only, never to a new plan or a QR recipient.
+const confirmedRocketExits = ref<string[]>([])
 const success = ref('')
 const actionError = ref('')
 let incoming = ''
@@ -26,7 +29,7 @@ const unlockError = ref('')
 const result = computed(() => {
   if (!props.inline) return { data: received.value, error: loadError.value }
   try {
-    return { data: generate(), error: '' }
+    return { data: generate(confirmedRocketExits.value), error: '' }
   } catch (err) {
     return { data: undefined, error: err instanceof Error ? err.message : '请检查填写的配置。' }
   }
@@ -150,13 +153,16 @@ async function useFile(action: 'copy' | 'download' | 'share') {
         <div class="warning" v-if="output.warning"><TriangleAlert/>{{ output.warning }}
           <button class="link" v-if="inline" @click="emit('jump', 1)">调整中转</button>
         </div>
+        <RocketSetup v-if="output.client === 'shadowrocket' && page === 'file'" :text="output.text" :editable="!!inline"
+          @confirm="confirmedRocketExits = $event"/>
         <div v-if="inline" class="mode-tabs" role="group" aria-label="导出方式">
           <button :aria-pressed="page === 'file'" @click="page = 'file'"><FileCode2/>配置文件</button>
           <button :aria-pressed="page === 'qr'" @click="page = 'qr'"><QrCode/>扫码传输</button>
           <button v-if="output.client !== 'verge'" :aria-pressed="page === 'native'" @click="page = 'native'"><Link2/>客户端唤起码</button>
         </div>
         <template v-if="page === 'file'">
-          <p class="hint">复制、下载或分享会包含完整配置和明文凭据，请只在可信设备上使用。</p>
+          <p v-if="output.client === 'shadowrocket'" class="hint">工作台只引用节点备注。原 .conf 中已有的凭据会保留，请妥善保管。</p>
+          <p v-else class="hint">复制、下载或分享会包含完整配置和明文凭据，请只在可信设备上使用。</p>
           <div class="export-actions">
             <button class="btn" :class="{ primary: output.client === 'verge' }" @click="useFile('copy')"><Copy/>复制配置</button>
             <button class="btn" :class="{ primary: output.client !== 'verge' }" @click="useFile('download')"><Download/>下载文件</button>
@@ -168,24 +174,20 @@ async function useFile(action: 'copy' | 'download' | 'share') {
             {{ preview ? '收起预览' : '查看完整配置（含敏感信息）' }}<ChevronDown :class="{ open: preview }"/>
           </button>
           <textarea v-if="preview" readonly class="code" aria-label="完整配置" :value="output.text" rows="8" spellcheck="false"></textarea>
-          <div class="instructions">
+          <div v-if="output.client !== 'shadowrocket'" class="instructions">
             <b>如何导入</b>
             <ol v-if="output.client === 'verge'">
               <li>请先在客户端添加并选中用于中转的订阅。</li>
               <li>复制脚本，打开 Clash Verge Rev 的「订阅 → 全局扩展脚本」。</li>
               <li>粘贴并保存，启用规则模式。在「PCS · 中转选择」中切换中转策略。</li>
             </ol>
-            <ol v-else-if="output.client === 'mihomo'">
+            <ol v-else>
               <li>下载 YAML，在兼容 Mihomo 的客户端中选择本地文件导入。</li>
               <li>启用规则模式，在「PCS · 中转选择」中切换中转策略。</li>
             </ol>
-            <ol v-else>
-              <li>核对小火箭首页的中转与落地备注，二者须不同，并与工作台中的名称分别对应。</li>
-              <li>导入并选用 .conf，将每个落地节点的「代理通过」绑定到 PCS-Relay。</li>
-              <li>全局路由选「配置」，关闭「启用回退」。核对绑定后，将 PCS-Exit、PCS-Exit-2 等从 REJECT 分别切至对应落地。</li>
-            </ol>
           </div>
-          <p class="hint">启用后可在测试中心核对整链延迟与浏览器出口。</p>
+          <p v-if="output.client === 'shadowrocket'" class="hint">连接后用小火箭检查连通性，在测试中心核对出口 IP。</p>
+          <p v-else class="hint">启用后可在测试中心核对整链延迟与浏览器出口。</p>
         </template>
         <TransferCode v-else :key="page" :output="output" :native="page === 'native'"/>
       </template>

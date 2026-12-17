@@ -8,6 +8,29 @@ const gate = 'PCS-Exit'
 interface Landing {
   name: string
   group: string
+  preselected: boolean
+}
+
+// The receiving device may have a different node list. Show only entries from
+// our managed block and never treat a transferred preference as proof of a hop.
+export function shadowrocketSelections(text: string): Landing[] {
+  const items: Landing[] = []
+  let inGroups = false
+  let managed = false
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trimStart().startsWith('[')) {
+      inGroups = /^\s*\[\s*proxy group\s*\]/i.test(line)
+      managed = false
+    }
+    if (!inGroups) continue
+    if (line === begin || line === end) managed = line === begin
+    if (!managed) continue
+    const match = /^(PCS-Exit(?:-\d+)?) = select, REJECT, ([^,]+), select=([01])(?:, policy-select-name=([^,]+))?$/.exec(line)
+    if (!match) continue
+    const [, group, name, index, preference] = match
+    items.push({ group, name, preselected: index === '1' && preference === name })
+  }
+  return items
 }
 
 interface Section {
@@ -63,13 +86,15 @@ function groupLines(plan: Plan, names: string[], landings: Landing[]) {
   const list = names.join(', ')
   const mode = plan.relayMode === 'auto' ? 'url-test' : plan.relayMode
   const policy = mode === 'manual'
-    ? `select, ${list}, select=${index}`
+    ? `select, ${list}, select=${index}, policy-select-name=${chosen}`
     : `${mode}, ${list}, url=https://www.gstatic.com/generate_204, interval=300, timeout=5`
 
-  // The device owns the chain binding. Require explicit activation after binding.
+  // A selector chooses the exit, not its upstream. Keep REJECT first, and
+  // preselect only the aliases explicitly confirmed on this export screen.
   return [
     `${relay} = ${policy}`,
-    ...landings.map(({ group, name }) => `${group} = select, REJECT, ${name}, select=0`),
+    ...landings.map(({ group, name, preselected }) =>
+      `${group} = select, REJECT, ${name}, select=${preselected ? 1 : 0}, policy-select-name=${preselected ? name : 'REJECT'}`),
   ]
 }
 
@@ -87,11 +112,12 @@ function protectedRules(plan: Plan, landings: Landing[]) {
   })
 }
 
-export function shadowrocketConf(plan: Plan, original: string): string {
+export function shadowrocketConf(plan: Plan, original: string, confirmed: readonly string[] = []): string {
   const sections = parseSections(original)
   const names = [...new Set(plan.relayNames)]
   const landings = [plan.exit, ...(plan.extraExits ?? [])].map(({ name }, index) => ({
     name,
+    preselected: confirmed.includes(name),
     group: index === 0 ? gate : `${gate}-${index + 1}`,
   }))
   for (const name of names) checkNodeName(name)
@@ -132,11 +158,11 @@ export function shadowrocketConf(plan: Plan, original: string): string {
   }
   const notes = names.length
     ? [
-        '# 在首页为每个落地节点设置唯一备注，凭据保存在手机上。',
-        `# 导入并选用配置后，将每个落地节点的「代理通过」绑定到 ${relay}。`,
-        '# 全局路由选「配置」，关闭「启用回退」。核对绑定后逐一启用对应落地。',
-        ...landings.map(({ group, name }) => `# 将 ${group} 从 REJECT 切至「${name}」。`),
-        '# 受保护域名依赖代理远端解析。更换配置或更新订阅后请重新检查绑定。',
+        '# 先断开连接，导入并选用本配置。全局路由选「配置」，关闭「启用回退」。',
+        `# 连接前检查每个落地的「代理通过」均为 ${relay}。预选出口不会修改首页节点。`,
+        ...landings.map(({ group, name, preselected }) => preselected
+          ? `# ${group} 已预选「${name}」。换设备后请重新核对绑定。`
+          : `# 首页 →「${name}」右侧 ⓘ → 代理通过 → ${relay} → 保存。再到代理分组，将 ${group} 从 REJECT 切至「${name}」。`),
       ]
     : ['# 缺少中转节点，所有受保护域名均已阻断。添加中转后重新生成。']
   if (plan.intranetDomains.length) {

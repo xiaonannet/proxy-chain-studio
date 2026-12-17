@@ -58,9 +58,9 @@ function switchEditor(importing: boolean) {
 </script>
 <template>
   <div v-if="rocket" class="stack">
-    <label>小火箭首页的落地节点名称<input v-model.trim="alias" placeholder="例如 美国住宅 A" autocomplete="off"></label>
-    <p class="hint">使用小火箭首页的唯一备注。请在小火箭内添加该节点并填写认证信息。</p>
-    <div class="note">导入后在该节点的「代理通过」绑定 PCS-Relay，核对完毕后再把 {{ props.index ? 'PCS-Exit-' + (props.index + 1) : 'PCS-Exit' }} 从 REJECT 切至此节点。</div>
+    <label>小火箭首页的落地节点备注<input v-model.trim="alias" placeholder="例如 美国住宅 A" autocomplete="off" spellcheck="false"></label>
+    <p class="hint">照抄首页的唯一备注。还没有这个节点？先在小火箭首页点「＋」添加，账号和密码留在手机上。</p>
+    <div class="note">首次使用只需填好备注，导出时会按节点列出手机上的操作。已设置「代理通过」的节点，可在导出时直接预选。</div>
   </div>
   <div v-else class="stack">
     <div class="mode-tabs">
