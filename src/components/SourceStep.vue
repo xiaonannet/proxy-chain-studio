@@ -114,7 +114,7 @@ function time(timestamp: number) {
     <div class="source-heading">
       <h3>导入订阅 <small>{{ client === 'mihomo' ? '必填' : '可选' }}</small></h3>
       <button v-if="hasSource && method !== 'text'" type="button" class="link" :disabled="reading || onlineBusy"
-        @click="choose('text'); draft = original"><Pencil/>编辑原文</button>
+        @click="choose('text'); draft = original"><Pencil/>查看原文（含凭据）</button>
     </div>
     <div class="mode-tabs" role="group" aria-label="导入来源">
       <button v-for="entry in methods" :key="entry.id" :aria-pressed="method === entry.id"
@@ -152,7 +152,10 @@ function time(timestamp: number) {
           <small v-if="item.info?.url"> · {{ time(item.info.importedAt) }}</small>
         </b>
         <small v-if="item.error">{{ item.error }}</small>
-        <small v-else>{{ item.stats.join(' · ') }}<template v-if="item.info?.skipped"> · 跳过 {{ item.info.skipped }} 项</template></small>
+        <small v-else>{{ item.stats.join(' · ') }}
+          <template v-if="item.info?.notices"> · 已过滤 {{ item.info.notices }} 条订阅提示</template>
+          <template v-if="item.info?.skipped"> · 跳过 {{ item.info.skipped }} 项</template>
+        </small>
       </div>
       <div v-if="!busy" class="file-actions">
         <template v-if="item.info?.url && method === 'url'">

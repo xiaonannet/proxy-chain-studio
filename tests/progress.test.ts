@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { active, blankWorkspace, current, generate, newWorkspace, workspaces } from '../src/studio'
+import { active, blankWorkspace, clearSession, current, generate, newWorkspace, panel, sessionId, workspaces } from '../src/studio'
 import { checkSource, exportStep, goTo, missingStep, relayMissing, routeSummary, selectedRelays,
   sourceInfo, step, stepErrors } from '../src/progress'
 
@@ -9,6 +9,20 @@ beforeEach(() => {
 })
 
 describe('guided configuration', () => {
+  it('clears default and copied credentials and forces a clean draft editor', () => {
+    active.value.yaml = 'sensitive profile'
+    active.value.plan.exit.password = 'fixture'
+    newWorkspace('copy')
+    active.value.conf = 'private config'
+    panel.value = 'privacy'
+    const before = sessionId.value
+    clearSession()
+    expect(current.value).toBe(0)
+    expect(workspaces).toEqual([blankWorkspace('默认方案')])
+    expect(sessionId.value).toBe(before + 1)
+    expect(panel.value).toBeUndefined()
+  })
+
   it('leads a blank Verge plan to the missing field and rechecks earlier edits', () => {
     goTo(exportStep)
     expect(step.value).toBe(2)

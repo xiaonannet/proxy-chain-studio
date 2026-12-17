@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { Check, ChevronDown, ChevronRight, Globe2, Laptop, LockKeyhole, Network, Puzzle,
   Router, ShieldCheck, Smartphone, Waypoints } from 'lucide-vue-next'
-import { active, client, clients, modes, original, plan, rocket } from '../studio'
+import { active, client, clients, exits, modes, original, plan, rocket, serviceGroups } from '../studio'
 import { relayMissing, routeSummary, selectedRelays, sourceInfo, stepErrors } from '../progress'
 import { serviceIcons } from '../serviceIcons'
 
@@ -41,14 +41,18 @@ const relayDetail = computed(() => {
 })
 
 const landing = computed(() => {
-  const { server, type, name, port, username, password } = plan.value.exit
+  if (exits.value.length > 1) {
+    return { title: exits.value.length + ' 个固定落地', detail: '各自分流，互不回退' }
+  }
+  const { server, type, name, username, password } = plan.value.exit
   if (stepErrors.value[2]) {
     if (rocket.value) return { title: '小火箭落地', detail: '请确认首页节点备注' }
     return { title: name.trim() || '固定出口', detail: server ? '请检查地址和认证信息' : '填写服务器地址' }
   }
   if (rocket.value) return { title: name, detail: '在小火箭内绑定中转' }
-  const address = server.includes(':') && !server.startsWith('[') ? '[' + server + ']' : server
-  return { title: name, detail: address + ':' + port, protocol: type.toUpperCase(), auth: !!(username && password) }
+  const auth = !!(username && password)
+  const title = name.includes(server) ? '固定出口' : name
+  return { title, detail: auth ? '地址已隐藏 · 已填认证' : '地址已隐藏 · 无认证', protocol: type.toUpperCase(), auth }
 })
 
 const hops = computed(() => [
@@ -105,6 +109,11 @@ const defaultRoute = computed(() => {
       </button>
     </div>
     <div class="routes">
+      <button v-for="(_, i) in (exits.length > 1 ? exits : [])" :key="i" type="button"
+        class="mapped" :disabled="busy" @click="$emit('jump', 3)">
+        <b>落地 {{ i + 1 }}</b>
+        <small>{{ serviceGroups.filter(s => (active.serviceTargets[s.name] ?? 1) === i + 1).map(s => s.name).join('、') || '未分配预设服务' }}</small>
+      </button>
       <button type="button" :disabled="busy" @click="$emit('jump', 3, 'intranet')">
         <Network/>内网直连
         <small v-if="routeSummary">{{ routeSummary.intranetDomains.length }} 个域名 · {{ routeSummary.intranetCidrs.length }} 个网段</small>
@@ -169,6 +178,9 @@ const defaultRoute = computed(() => {
 .routes button:not(.btn) { padding: 7px 0; justify-content: flex-start; color: var(--secondary); font-size: 13px }
 .routes button:not(.btn):hover { color: var(--action) }
 .routes small { margin-left: auto; text-align: right }
+.mapped b { flex-shrink: 0; color: var(--teal) }
+.mapped small { overflow-wrap: anywhere }
+.routes .mapped { border-bottom: 1px solid var(--border) }
 .routes svg { width: 17px; height: 17px }
 .readiness { margin-top: 10px; font-size: 12px; color: var(--muted) }
 .readiness .line { border-top: 1px solid var(--border); padding-top: 12px }

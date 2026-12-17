@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
 import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, Boxes, Check, ChevronDown, CircleHelp,
   FolderOpen, Github, Moon, Activity, ShieldCheck, Sun, Waypoints } from 'lucide-vue-next'
-import { active, current, newWorkspace, notice, panel, rocket, original, plan } from './studio'
+import { active, current, newWorkspace, notice, panel, rocket, original, plan, sessionId } from './studio'
 import { step, steps, stepErrors, goTo, missingStep, exportStep, relayMissing } from './progress'
 import FlowMap from './components/FlowMap.vue'
 import SourceStep from './components/SourceStep.vue'
@@ -97,6 +97,7 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
           <FolderOpen/><span>{{ active.name || '未命名方案' }}</span><ChevronDown/>
         </button>
         <span class="grow"></span>
+        <button class="plain privacy-link" aria-label="数据与隐私" @click="panel = 'privacy'"><ShieldCheck/><span>数据与隐私</span></button>
         <button class="plain help" aria-label="使用指南" @click="panel = 'guide'"><CircleHelp/><span>使用指南</span></button>
         <a class="icon" href="https://github.com/xiaonannet/proxy-chain-studio" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库"><Github/></a>
         <button class="icon" :aria-label="dark ? '切换浅色' : '切换深色'" @click="dark = !dark"><Sun v-if="dark"/><Moon v-else/></button>
@@ -132,7 +133,7 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
             <h2 id="step-heading" tabindex="-1" ref="heading">{{ steps[step].title }}</h2>
             <span class="step-index" aria-live="polite">第 {{ step + 1 }} / {{ steps.length }} 步</span>
           </div>
-          <div class="step-body" :key="current + '-' + step">
+          <div class="step-body" :key="sessionId + '-' + current + '-' + step">
             <SourceStep v-if="step === 0" @busy="sourceBusy = $event"/>
             <RelaySettings v-else-if="step === 1" @source="jump(0)"/>
             <ExitForm v-else-if="step === 2" @busy="exitBusy = $event"/>
@@ -145,7 +146,7 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
           </p>
           <footer class="step-actions" :class="{ pinned: !isFinal }">
             <button v-if="step" class="btn back" @click="jump(step-1)"><ArrowLeft/>上一步</button>
-            <button v-else class="plain local" @click="panel = 'privacy'"><ShieldCheck/>本地解析</button>
+            <span v-else class="local"><ShieldCheck/>配置在本机生成</span>
             <button v-if="!isFinal && !exitBusy && !sourceBusy" class="btn primary next-step" @click="next">
               {{ step === exportStep - 1 ? '生成配置' : '下一步' }}
               <span v-if="step < exportStep - 1"> · {{ steps[step + 1].label }}</span><ArrowRight/>

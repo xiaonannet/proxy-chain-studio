@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Activity, ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, Globe2, ListChecks,
-  Route, ShieldAlert } from 'lucide-vue-next'
-import { matchRoute } from '../engine/inputs'
-import { egressHost } from '../engine/egress'
-import { active, client, clients, generate, modes, original, panel, plan, rocket } from '../studio'
+  Route, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
+import { resolveRoute } from '../engine/inputs'
+import { egressHost, secondaryEgressHost } from '../engine/egress'
+import { active, client, clients, exits, generate, modes, original, panel, plan, rocket } from '../studio'
 import { exportStep, missingStep, relayMissing, selectedRelays, sourceInfo, stepErrors, steps } from '../progress'
 import Modal from './Modal.vue'
 import ControllerTest from './ControllerTest.vue'
@@ -35,7 +35,7 @@ const details = computed(() => {
   return [
     clients[client.value].label + ' · ' + (original.value ? sourceInfo.value.ruleCount + ' 条原规则' : rocket.value ? '新建配置' : '使用当前订阅'),
     relayMissing.value ? '没有合格中转，保护域名将阻断' : relay,
-    plan.value.exit.name + ' · ' + (rocket.value ? '需在设备内绑定' : plan.value.exit.type.toUpperCase()),
+    exits.value.length + ' 个固定落地' + (rocket.value ? ' · 在设备上绑定' : ' · 互不回退'),
     '受保护域名只允许指定出口，UDP 拒绝',
   ]
 })
@@ -43,7 +43,7 @@ const details = computed(() => {
 const simulated = computed(() => {
   if (!target.value.trim()) return { paths: [], note: '输入网址、域名或 IP 地址。' }
   try {
-    const action = matchRoute(target.value, plan.value)
+    const action = resolveRoute(target.value, plan.value)
     if (action === 'direct') return { paths: ['内网规则', 'DIRECT 直连'], note: '命中当前方案的内网域名或网段。' }
     if (action === 'original') return {
       paths: ['其他流量', rocket.value && !original.value ? '默认代理' : '原订阅规则'],
@@ -55,7 +55,7 @@ const simulated = computed(() => {
     }
     const problem = stepErrors.value.find(Boolean)
     return {
-      paths: ['保护域名', modes[plan.value.relayMode], problem ? '待完善' : plan.value.exit.name],
+      paths: ['保护域名', modes[plan.value.relayMode], '落地 ' + action + (problem ? ' · 待完善' : '')],
       note: problem || (rocket.value ? '小火箭需先绑定中转并启用落地节点。' : '落地连接失败时请求会被阻断。'),
     }
   } catch (error) { return { paths: [], note: (error as Error).message } }
@@ -78,6 +78,10 @@ function prepare() {
         <component :is="item.icon"/>{{ item.title }}
       </button>
     </div>
+    <div v-if="tab < 2" class="local-only">
+      <ShieldCheck/>
+      <span>自检和模拟仅在浏览器内完成，订阅、节点凭据和测试目标都留在本机。</span>
+    </div>
     <template v-if="tab === 0">
       <div class="verdict" :class="{ problem: localCheck }" role="status">
         <ShieldAlert v-if="localCheck"/><CircleCheck v-else/>
@@ -91,11 +95,14 @@ function prepare() {
           <span><b>{{ steps[i].label }}</b><small>{{ stepErrors[i] || detail }}</small></span><ChevronRight/>
         </button>
       </div>
-      <button class="btn primary" @click="tab = 1">模拟分流 <ArrowRight/></button>
+      <div class="line wrap">
+        <button class="btn" @click="tab = 1">模拟分流 <ArrowRight/></button>
+        <button class="btn primary" @click="tab = 2"><Activity/>测节点与整链延迟</button>
+      </div>
     </template>
     <template v-else-if="tab === 1">
       <label>测试目标<input v-model="target" placeholder="域名、网址或 IP 地址" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-      <div class="chips"><button v-for="s in ['api.anthropic.com','192.168.1.1','example.org',egressHost]" :key="s" @click="target = s">{{ s }}</button></div>
+      <div class="chips"><button v-for="s in ['api.openai.com','api.anthropic.com','192.168.1.1','example.org',egressHost,...(exits.length > 1 ? [secondaryEgressHost] : [])]" :key="s" @click="target = s">{{ s }}</button></div>
       <div class="mode-tabs"><button v-for="s in (['TCP', 'UDP'] as const)" :key="s" :aria-pressed="transport===s" @click="transport = s">{{ s }}</button></div>
       <div class="note">
         <div class="path" aria-live="polite"><b>{{ transport }}</b><template v-for="(part,i) in simulated.paths" :key="i"><ArrowRight/><b>{{ part }}</b></template></div>
@@ -115,6 +122,8 @@ function prepare() {
 <style scoped>
 .mode-tabs button { gap: 6px; padding-block: 10px }
 .mode-tabs svg, .path svg { width: 16px }
+.local-only { display: flex; gap: 8px; font-size: 13px; line-height: 1.6; color: var(--teal) }
+.local-only svg { width: 17px }
 .verdict { display: flex; align-items: flex-start; gap: 10px; color: var(--teal); background: var(--mint); padding: 14px; border-radius: 12px }
 .verdict p, .note p { font-size: 13px; margin-top: 4px; color: var(--secondary) }
 .verdict.problem { background: var(--peach) }

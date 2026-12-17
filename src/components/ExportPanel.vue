@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Check, ChevronDown, Copy, Download, FileCode2, Link2, QrCode, Share, TriangleAlert } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Check, ChevronDown, Copy, Download, FileCode2, KeyRound, Link2, QrCode, Share, TriangleAlert } from 'lucide-vue-next'
 import { clients, generate, type Output } from '../studio'
 import { missingStep, steps } from '../progress'
-import { nativeLink, readTransfer, transferLink } from '../engine/transfer'
+import { readTransfer } from '../engine/transfer'
 import { validatePlan } from '../engine/inputs'
 import { vergeScript } from '../engine/mihomo'
 import Modal from './Modal.vue'
+import TransferCode from './TransferCode.vue'
 
 const props = defineProps<{ inline?: boolean }>()
 const emit = defineEmits<{ jump: [step: number] }>()
@@ -16,12 +17,11 @@ const page = ref<'file' | 'qr' | 'native'>('file')
 const preview = ref(false)
 const success = ref('')
 const actionError = ref('')
-const url = ref('')
-const qr = ref('')
-const qrWidth = ref(0)
-const qrError = ref('')
-const scheme = ref('')
-const localPage = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+let incoming = ''
+const locked = ref(false)
+const unlockCode = ref('')
+const unlocking = ref(false)
+const unlockError = ref('')
 
 const result = computed(() => {
   if (!props.inline) return { data: received.value, error: loadError.value }
@@ -45,24 +45,50 @@ const size = computed(() => {
 })
 const canShare = computed(() => !!file.value && navigator.canShare?.({ files: [file.value] }))
 
-onMounted(async () => {
-  if (props.inline) return
-  const hash = location.hash
-  if (hash.startsWith('#pcs')) history.replaceState(null, '', location.pathname + location.search)
+function hidePreview() {
+  if (document.hidden) preview.value = false
+}
+
+async function receive() {
+  if (unlocking.value) return
+  unlocking.value = true
+  unlockError.value = ''
   try {
-    const { client, text } = await readTransfer(hash)
+    const { client, text } = await readTransfer(incoming, unlockCode.value)
     const content = client === 'verge' ? vergeScript(validatePlan(JSON.parse(text), client)) : text
-    received.value = { client, text: content, compact: text, warning: '仅导入可信来源的配置，请先核对内容。' }
+    const warning = locked.value ? '已在本机解锁，请核对来源再导入。' : '旧版二维码未加密，请仅导入可信来源的配置。'
+    received.value = { client, text: content, compact: text, warning }
+    locked.value = false
+    incoming = ''
   } catch (err) {
-    loadError.value = err instanceof Error ? err.message : '接收失败，请重新扫码。'
+    const message = err instanceof Error ? err.message : '接收失败，请重新扫码。'
+    if (locked.value) unlockError.value = message
+    else loadError.value = message
+  } finally {
+    unlockCode.value = ''
+    unlocking.value = false
   }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', hidePreview)
+  if (props.inline) return
+  incoming = location.hash
+  if (incoming.startsWith('#pcs')) history.replaceState(null, '', location.pathname + location.search)
+  locked.value = incoming.startsWith('#pcs2=')
+  if (!locked.value) void receive()
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', hidePreview)
+  incoming = ''
+  unlockCode.value = ''
 })
 
 watch(output, () => {
-  preview.value = false
   page.value = 'file'
-  url.value = success.value = actionError.value = ''
+  success.value = actionError.value = ''
 })
+watch([output, page], () => { preview.value = false })
 
 async function useFile(action: 'copy' | 'download' | 'share') {
   const current = file.value
@@ -89,43 +115,27 @@ async function useFile(action: 'copy' | 'download' | 'share') {
     if (file.value !== current || (err as Error).name === 'AbortError') return
     if (action === 'share') actionError.value = '无法打开系统分享，请下载后导入。'
     else {
-      actionError.value = '操作失败，请手动复制下方配置。'
-      preview.value = true
+      actionError.value = '操作失败。确认周围环境安全后，点击「查看完整配置」手动复制。'
     }
   }
 }
 
-watch([page, url, output], async ([view, address, data], _, cleanup) => {
-  let active = true
-  cleanup(() => { active = false })
-  qr.value = qrError.value = scheme.value = ''
-  if (!data || view === 'file' || (view === 'native' && !address)) return
-  try {
-    const link = view === 'qr'
-      ? await transferLink({ client: data.client, text: data.compact }, location.href)
-      : nativeLink(data.client, address)
-    const { default: QRCode } = await import('qrcode')
-    if (!active) return
-    // Dense YAML needs whole pixels per module for a reliably scannable image.
-    const options = { errorCorrectionLevel: 'L', scale: 8, margin: 4 } as const
-    const side = QRCode.create(link, options).modules.size + options.margin * 2
-    const image = await QRCode.toDataURL(link, options)
-    if (active) {
-      const limit = Math.min(420, window.innerWidth - 72)
-      qrWidth.value = side * Math.max(2, Math.floor(limit / side))
-      qr.value = image
-      if (view === 'native') scheme.value = link
-    }
-  } catch (err) {
-    if (active) qrError.value = err instanceof Error ? err.message : '二维码生成失败，请下载文件。'
-  }
-})
 </script>
 
 <template>
   <component :is="inline ? 'div' : Modal" v-bind="inline ? {} : { title: '接收配置', wide: true }">
     <div class="export-panel stack">
-      <template v-if="result.error">
+      <form v-if="locked" class="stack" @submit.prevent="receive">
+        <p class="note">这份配置已加密。请在发送设备上点击「查看解锁码」，输入后在本机解密。</p>
+        <label>16 位解锁码
+          <input v-model.trim="unlockCode" type="password" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" :disabled="unlocking">
+        </label>
+        <p v-if="unlockError" role="alert" class="error">{{ unlockError }}</p>
+        <button type="submit" class="btn primary" :disabled="!unlockCode || unlocking">
+          <KeyRound/>{{ unlocking ? '正在解锁…' : '解锁配置' }}
+        </button>
+      </form>
+      <template v-else-if="result.error">
         <div class="error" role="alert">{{ result.error }}</div>
         <button v-if="inline" class="btn primary" @click="emit('jump', fixStep)">检查{{ steps[fixStep].label }}</button>
       </template>
@@ -146,6 +156,7 @@ watch([page, url, output], async ([view, address, data], _, cleanup) => {
           <button v-if="output.client !== 'verge'" :aria-pressed="page === 'native'" @click="page = 'native'"><Link2/>客户端唤起码</button>
         </div>
         <template v-if="page === 'file'">
+          <p class="hint">复制、下载或分享会包含完整配置和明文凭据，请只在可信设备上使用。</p>
           <div class="export-actions">
             <button class="btn" :class="{ primary: output.client === 'verge' }" @click="useFile('copy')"><Copy/>复制配置</button>
             <button class="btn" :class="{ primary: output.client !== 'verge' }" @click="useFile('download')"><Download/>下载文件</button>
@@ -169,30 +180,14 @@ watch([page, url, output], async ([view, address, data], _, cleanup) => {
               <li>启用规则模式，在「PCS · 中转选择」中切换中转策略。</li>
             </ol>
             <ol v-else>
-              <li>先在小火箭首页添加与配置同名的落地节点和中转节点。</li>
-              <li>导入并选用 .conf，在落地节点的「代理通过」中绑定 PCS-Relay。</li>
-              <li>全局路由选「配置」，关闭「启用回退」。核对绑定后，将 PCS-Exit 从 REJECT 切至落地节点。</li>
+              <li>核对小火箭首页的中转与落地备注，二者须不同，并与工作台中的名称分别对应。</li>
+              <li>导入并选用 .conf，将每个落地节点的「代理通过」绑定到 PCS-Relay。</li>
+              <li>全局路由选「配置」，关闭「启用回退」。核对绑定后，将 PCS-Exit、PCS-Exit-2 等从 REJECT 分别切至对应落地。</li>
             </ol>
           </div>
-          <p class="hint">文件可能含有凭据，请妥善保管。实际连接和出口 IP 需在客户端验证。</p>
+          <p class="hint">启用后可在测试中心核对整链延迟与浏览器出口。</p>
         </template>
-        <template v-else>
-          <template v-if="page === 'native'">
-            <label>已托管的{{ clients[output.client].format }} HTTPS 链接<input v-model.trim="url" autocomplete="off" spellcheck="false" type="url" placeholder="https://…"></label>
-            <p class="hint">先将生成的文件放在手机可访问的私有地址，再粘贴直链生成唤起码。页面仅编码链接，配置由客户端从该地址下载。</p>
-          </template>
-          <p v-else>用手机系统相机扫码，在接收页下载或分享给客户端。二维码包含可还原的配置和凭据，请勿公开分享。</p>
-          <p class="warning" v-if="localPage && page === 'qr'">当前地址仅本机可用。请在手机可访问的站点打开工作台后生成二维码。</p>
-          <div v-if="qrError" class="error" role="alert">{{ qrError }}</div>
-          <template v-else-if="qr">
-            <img class="qr" :width="qrWidth" :src="qr" :alt="page === 'qr' ? '配置传输二维码' : '客户端唤起二维码'">
-            <div class="center wrap">
-              <a class="btn" :href="qr" download="proxy-chain-studio.png"><Download/>保存二维码</a>
-              <a v-if="scheme" class="btn primary" :href="scheme">在本机打开客户端</a>
-            </div>
-          </template>
-          <p v-else-if="page === 'qr' || url" role="status">正在生成二维码…</p>
-        </template>
+        <TransferCode v-else :key="page" :output="output" :native="page === 'native'"/>
       </template>
       <p v-else role="status">正在读取配置…</p>
     </div>
@@ -215,7 +210,6 @@ watch([page, url, output], async ([view, address, data], _, cleanup) => {
 .instructions { padding: 16px; background: var(--soft); border-radius: 10px }
 .instructions ol { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: var(--secondary) }
 .instructions li + li { margin-top: 6px }
-.qr { display: block; max-width: 100%; height: auto; margin-inline: auto; image-rendering: pixelated }
 @container (max-width: 420px) {
   .mode-tabs svg { display: none }
   .mode-tabs button { font-size: 12px; padding-inline: 2px }

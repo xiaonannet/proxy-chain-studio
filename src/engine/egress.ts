@@ -1,4 +1,5 @@
 export const egressHost = 'api64.ipify.org'
+export const secondaryEgressHost = 'api.ipify.org'
 
 export interface EgressResult {
   ip: string
@@ -23,16 +24,16 @@ export function normalizeIp(value: string): string | undefined {
   }
 }
 
-export async function checkEgress(signal: AbortSignal): Promise<EgressResult> {
+export async function checkEgress(signal: AbortSignal, secondary = false): Promise<EgressResult> {
   if (signal.aborted) throw new Error('检测已取消。')
   const controller = new AbortController()
   const cancel = () => controller.abort()
   signal.addEventListener('abort', cancel, { once: true })
-  const timer = setTimeout(cancel, 8000)
+  const timer = setTimeout(cancel, 15000)
   const started = performance.now()
   let message = '无法连接 ipify，请检查网络、代理规则或浏览器拦截设置。'
   try {
-    const response = await fetch('https://' + egressHost + '/?format=json', {
+    const response = await fetch('https://' + (secondary ? secondaryEgressHost : egressHost) + '/?format=json', {
       signal: controller.signal,
       credentials: 'omit',
       cache: 'no-store',

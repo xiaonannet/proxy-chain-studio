@@ -36,6 +36,16 @@ printer.test = 192.168.1.2
 [URL Rewrite]
 ^https://ads.test - reject`
 
+const secondary = {
+  ...plan.exit, name: 'US Home', server: '198.51.100.2', username: 'second-user', password: 'second-password',
+}
+const multiple: Plan = {
+  ...plan,
+  extraExits: [secondary],
+  aiDomains: ['openai.com', 'claude.ai', 'api.openai.com'],
+  domainExits: { 'claude.ai': 2, 'api.openai.com': 2 },
+}
+
 describe('Shadowrocket export', () => {
   it('requires a manual chain binding before opening the exit and leaves credentials on the device', () => {
     const result = shadowrocketConf(plan, '')
@@ -75,6 +85,45 @@ describe('Shadowrocket export', () => {
     expect(updated).not.toContain('PCS-Exit')
     expect(updated).not.toContain('PCS-Relay')
     expect(updated).toContain('FINAL,Office')
+  })
+
+  it('binds each service to exactly one gated exit, with the shared relay and specific suffix first', () => {
+    const result = shadowrocketConf(multiple, original)
+    expect(result.match(/^PCS-Relay = .*$/gm)).toEqual(['PCS-Relay = select, 中转 A, 中转 B, select=1'])
+    expect(result.match(/^PCS-Exit.* = .*$/gm)).toEqual([
+      'PCS-Exit = select, REJECT, 固定出口, select=0',
+      'PCS-Exit-2 = select, REJECT, US Home, select=0',
+    ])
+    expect(result).toContain('将 PCS-Exit-2 从 REJECT 切至「US Home」')
+    for (const domain of multiple.aiDomains) {
+      const group = domain === 'openai.com' ? 'PCS-Exit' : 'PCS-Exit-2'
+      expect(result).toContain(`AND,((PROTOCOL,UDP),(DOMAIN-SUFFIX,${domain})),REJECT\nDOMAIN-SUFFIX,${domain},${group}\n`)
+    }
+    expect(result.indexOf('DOMAIN-SUFFIX,api.openai.com')).toBeLessThan(result.indexOf('DOMAIN-SUFFIX,openai.com'))
+    for (const value of [secondary.server, secondary.username, secondary.password]) expect(result).not.toContain(value)
+    expect(shadowrocketConf(multiple, result)).toBe(result)
+    expect(shadowrocketConf(plan, result)).toBe(shadowrocketConf(plan, original))
+  })
+
+  it('fails closed when all relays are missing or a numbered landing no longer exists', () => {
+    const generated = shadowrocketConf(multiple, original)
+    const unavailable = shadowrocketConf({ ...multiple, relayNames: [] }, generated)
+    expect(unavailable).not.toContain('PCS-Exit')
+    for (const domain of multiple.aiDomains) expect(unavailable).toContain(`DOMAIN-SUFFIX,${domain},REJECT`)
+    const removed = shadowrocketConf({ ...multiple, extraExits: [] }, generated)
+    expect(removed).toContain('DOMAIN-SUFFIX,claude.ai,REJECT')
+    expect(removed).toContain('DOMAIN-SUFFIX,openai.com,PCS-Exit\n')
+    expect(removed).not.toContain('PCS-Exit-2')
+    expect(removed).toContain('FINAL,Office')
+  })
+
+  it('guards each numbered gate against ambiguous exits, relays, and existing policies', () => {
+    for (const name of ['固定出口', '中转 a', 'pCs-ExIt-2', 'pcs-relay', 'REJECT', 'US Home, DIRECT']) {
+      expect(() => shadowrocketConf({ ...plan, extraExits: [{ ...secondary, name }] }, '')).toThrow()
+    }
+    expect(() => shadowrocketConf({ ...multiple, relayNames: ['PCS-Exit-2'] }, '')).toThrow()
+    expect(() => shadowrocketConf(multiple, '[Proxy Group]\npcs-exit-2 = select, DIRECT')).toThrow(/占用/)
+    expect(() => shadowrocketConf(multiple, '[Proxy]\nus home = direct')).toThrow(/占用/)
   })
 
   it.each([['auto', 'url-test'], ['fallback', 'fallback']] as const)('limits %s to the relay list', (mode, kind) => {

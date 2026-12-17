@@ -31,15 +31,15 @@ export function prepareImport(target: Client, decoded: string) {
   } else {
     data = { key: config ? 'conf' : 'yaml', text }
   }
-  return { data, fromList: !!list, skipped }
+  return { data, fromList: !!list, skipped, notices: list?.notices ?? 0 }
 }
 
 export function applyImport(decoded: string, url = '', fileName = '') {
-  const { data, fromList, skipped } = prepareImport(client.value, decoded)
+  const { data, fromList, skipped, notices } = prepareImport(client.value, decoded)
   const workspace = active.value
   if (data.key === 'names') workspace.rocketCandidates = data.names
   else workspace[data.key] = data.text
-  workspace.sources[data.key] = { url, fileName, importedAt: Date.now(), fromList, skipped }
+  workspace.sources[data.key] = { url, fileName, importedAt: Date.now(), fromList, skipped, notices }
   return data.key
 }
 

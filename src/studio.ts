@@ -1,6 +1,6 @@
 import { computed, reactive, ref, toRaw } from 'vue'
 import { validatePlan } from './engine/inputs'
-import { egressHost } from './engine/egress'
+import { egressHost, secondaryEgressHost } from './engine/egress'
 import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
 import type { Client, Plan } from './engine/model'
 import { shadowrocketConf } from './engine/shadowrocket'
@@ -36,12 +36,20 @@ export interface ImportInfo {
   fileName: string
   importedAt: number
   skipped: number
+  notices: number
   fromList: boolean
+}
+
+export function newExit(name: string): Plan['exit'] {
+  return { type: 'socks5', name, server: '', port: 1080, username: '', password: '' }
 }
 
 export function blankWorkspace(name: string) {
   return {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
+    additional: [] as { node: Plan['exit']; rocketName: string; domains: string }[],
+    serviceTargets: {} as Record<string, number>,
+    testExit: 2,
     // Import metadata stays outside Plan. Neither scripts nor transfer codes serialize it.
     sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
     rocketCandidates: [] as string[],
@@ -49,7 +57,7 @@ export function blankWorkspace(name: string) {
     selected: services.slice(0, 3).map(service => service.name),
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
     plan: {
-      exit: { type: 'socks5', name: '住宅出口', server: '', port: 1080, username: '', password: '' },
+      exit: newExit('住宅出口'),
       relayMode: 'auto', manualNode: '', relayNames: [], providerNames: [],
       aiDns: 'https://1.1.1.1/dns-query', intranetDns: 'system',
     } as Omit<Plan, 'aiDomains' | 'intranetDomains' | 'intranetCidrs'>,
@@ -58,6 +66,7 @@ export function blankWorkspace(name: string) {
 
 export const workspaces = reactive([blankWorkspace('默认方案')])
 export const current = ref(0)
+export const sessionId = ref(0)
 export const active = computed(() => workspaces[current.value])
 export const client = computed(() => active.value.client)
 export const rocket = computed(() => client.value === 'shadowrocket')
@@ -65,22 +74,77 @@ export const original = computed(() => rocket.value ? active.value.conf : active
 export const sourceKey = computed(() => rocket.value ? 'conf' : 'yaml')
 export const fields = computed(() => active.value.plan)
 export const exit = computed(() => fields.value.exit)
+export const exits = computed(() => {
+  const w = active.value
+  if (rocket.value) return [newExit(w.rocketExit), ...w.additional.map(item => newExit(item.rocketName))]
+  return [w.plan.exit, ...w.additional.map(item => item.node)]
+})
+export function exitLabel(index: number) {
+  const node = exits.value[index - 1]
+  const name = node?.name.trim()
+  const label = '落地 ' + index
+  if (!name || name === label || (node.server && name.includes(node.server))) return label
+  return label + ' · ' + name
+}
+export function addExit() {
+  const w = active.value
+  let suffix = w.additional.length + 2
+  while (exits.value.some(item => item.name === '落地 ' + suffix)) suffix++
+  w.additional.push({ node: newExit('落地 ' + suffix), rocketName: '', domains: '' })
+}
+export function removeExit(index: number) {
+  const w = active.value
+  const item = w.additional[index - 2]
+  if (!item || item.domains.trim() || w.selected.some(service => w.serviceTargets[service] === index)) return false
+  w.additional.splice(index - 2, 1)
+  for (let i = index - 2; i < w.additional.length; i++) {
+    const node = w.additional[i].node
+    const next = '落地 ' + (i + 2)
+    if (node.name === '落地 ' + (i + 3) && w.plan.exit.name !== next && !w.additional.some(entry => entry.node.name === next)) {
+      node.name = next
+    }
+  }
+  for (const [name, number] of Object.entries(w.serviceTargets)) {
+    if (number === index) delete w.serviceTargets[name]
+    if (number > index) w.serviceTargets[name]--
+  }
+  if (w.testExit === index) w.testExit = 2
+  else if (w.testExit > index) w.testExit--
+  return true
+}
 export const splitList = (value: string) => value.split(/[\s,，;；]+/).filter(Boolean)
 export const lines = (value: string) => [...new Set(value.split(/[\n,，]+/).map(n => n.trim()).filter(Boolean))]
 
+export const serviceGroups = computed(() => services.filter(service => active.value.selected.includes(service.name)))
+
 export const plan = computed<Plan>(() => {
   const w = active.value
-  const domains = services.filter(s => w.selected.includes(s.name)).flatMap(s => s.domains)
-  if (w.testEgress) domains.push(egressHost)
+  const bindings = new Map<string, number>()
+  function bind(domains: string[], index: number) {
+    for (const name of domains) {
+      // Zero marks an ambiguity. Validation prevents export until it is resolved.
+      bindings.set(name, bindings.has(name) && bindings.get(name) !== index ? 0 : index)
+    }
+  }
+  for (const service of serviceGroups.value) bind(service.domains, w.serviceTargets[service.name] ?? 1)
+  bind(splitList(w.customDomains), 1)
+  w.additional.forEach((item, i) => bind(splitList(item.domains), i + 2))
+  if (w.testEgress) {
+    bind([egressHost], 1)
+    if (w.additional.length) bind([secondaryEgressHost], w.testExit)
+  }
+  const [primary, ...extraExits] = exits.value
   const shared = {
     ...w.plan,
-    aiDomains: [...new Set([...domains, ...splitList(w.customDomains)])],
+    exit: primary,
+    ...(extraExits.length ? { extraExits, domainExits: Object.fromEntries(bindings) } : {}),
+    aiDomains: [...bindings.keys()],
     intranetDomains: splitList(w.privateDomains),
     intranetCidrs: splitList(w.ranges),
   }
   if (!rocket.value) return shared
   return {
-    ...shared, exit: { ...shared.exit, name: w.rocketExit }, aiDns: '',
+    ...shared, aiDns: '',
     relayNames: lines(w.manualNames), providerNames: [], manualNode: '',
   }
 })
@@ -113,10 +177,13 @@ export function newWorkspace(kind: 'blank' | 'copy' | 'sample') {
       'rules:', '  - DOMAIN-SUFFIX,example.org,DIRECT', '  - MATCH,原订阅',
     ].join('\n')
     w.rocketExit = '美国住宅 A'
+    w.additional.push({
+      node: { ...newExit('美国住宅 B'), server: '203.0.113.20' }, rocketName: '美国住宅 B', domains: '',
+    })
+    w.serviceTargets.Claude = 2
     w.manualNames = '香港 01\n东京 02\n新加坡 03'
     w.privateDomains = 'corp.example'
     w.conf = '[General]\n\n[Rule]\nFINAL,PROXY'
-    notify('已在单独的方案中载入示例。示例地址仅用于演示。')
   }
   const base = w.name
   let i = 2
@@ -145,6 +212,15 @@ export function removeCurrentWorkspace() {
   }
 }
 
+export function clearSession() {
+  current.value = 0
+  workspaces.splice(0, workspaces.length, blankWorkspace('默认方案'))
+  // Remount draft editors so pending imports are cancelled and uncommitted secrets are dropped too.
+  sessionId.value++
+  panel.value = undefined
+  notify('本页的方案和凭据已清空')
+}
+
 // Keep potentially large YAML parses independent of form edits and live previews.
 const parsedYaml = computed(() => {
   try { return parseConfig(active.value.yaml) }
@@ -162,7 +238,11 @@ export const candidates = computed(() => {
     return { nodes: [...names], providers: [] as string[] }
   }
   try {
-    return mihomoCandidates({ exit: { server: exit.value.server }, relayNames: [], providerNames: [] }, parsedYaml.value || {})
+    return mihomoCandidates({
+      exit: { server: exit.value.server },
+      extraExits: active.value.additional.map(item => ({ server: item.node.server })),
+      relayNames: [], providerNames: [],
+    }, parsedYaml.value || {})
   } catch {
     return { nodes: [] as string[], providers: [] as string[] }
   }
