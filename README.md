@@ -1,124 +1,108 @@
 <div align="center">
 
-<img src="public/mark.svg" width="68" alt="">
+<img src="public/mark.svg" width="60" alt="">
 
 # ProxyChain Studio
 
-**在浏览器里配置代理链，让指定服务使用固定落地节点，内网直连，其他请求沿用原订阅规则。**
+在浏览器里创建代理链，为指定服务固定落地节点，让内网直连，其他网站沿用原有规则。
 
-[打开工作台](https://xiaonannet.github.io/proxy-chain-studio/) · [下载 Web 版](https://github.com/xiaonannet/proxy-chain-studio/releases/latest) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/xiaonannet/proxy-chain-studio/issues)
-
-[![CI](https://github.com/xiaonannet/proxy-chain-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaonannet/proxy-chain-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/xiaonannet/proxy-chain-studio?color=ef825e)](https://github.com/xiaonannet/proxy-chain-studio/releases)
-[![MIT](https://img.shields.io/badge/License-MIT-05a58b.svg)](LICENSE)
+**[打开工作台](https://xiaonannet.github.io/proxy-chain-studio/)**　·　[下载 Web 版](https://github.com/xiaonannet/proxy-chain-studio/releases/latest)　·　[更新记录](CHANGELOG.md)　·　[反馈问题](https://github.com/xiaonannet/proxy-chain-studio/issues)
 
 </div>
 
-假设你想让 Claude 和 ChatGPT 共用一个住宅出口。网络变慢时，你可以把中转从香港切到东京，继续使用同一个落地节点。公司 Git 走内网，其他网站仍按原来的规则访问。
+## 工作台如何运作
 
-第一次使用时，点 **载入示例** 就能查看完整链路，再到 **测试中心 → 分流模拟** 切换 TCP 和 UDP。示例使用保留地址，仅供体验配置流程。
+工作台把你的订阅和分流设置生成配置，手机或电脑上的代理客户端负责实际联网。比如，你可以把中转从香港换到东京，Claude 和 ChatGPT 仍使用同一个落地节点。
 
-## 代理链如何工作
+[![ProxyChain Studio 架构总览。浏览器工作台读取订阅和用户设置，生成配置交给代理客户端执行。测试中心支持导出前自检和启用后的联网验证。](docs/images/architecture.png)](docs/images/architecture.png)
 
-**中转节点**负责连接落地服务器，可以手动选择、自动优选或按顺序故障切换。**落地节点**负责连接目标服务。网页在本地生成配置，实际流量由导入配置的客户端转发。
+<p align="center">
+  <a href="docs/images/architecture.png">查看大图</a>　·　<a href="https://raw.githubusercontent.com/xiaonannet/proxy-chain-studio/main/docs/images/architecture.excalidraw">Excalidraw 可编辑源图</a>
+</p>
 
-```mermaid
-flowchart TB
-    subgraph Build["配置阶段 · 浏览器本地处理"]
-        direction LR
-        Input["订阅与节点"] --> Editor["ProxyChain Studio"]
-        Rules["保护域名、内网与 DNS"] --> Editor
-        Editor --> File["JS 脚本 / YAML / .conf"]
-    end
+## 快速上手
 
-    File -.->|导入并启用| Client
-    App["应用请求"] --> Client{"客户端按规则分流"}
-    Client -->|保护域名| Proto{"传输协议"}
-    Client -->|内网域名或网段| Direct["DIRECT · 内网直连"]
-    Client -->|其他流量| Original["沿用原订阅规则"]
-    Proto -->|TCP| Relay["中转节点<br/>手动 / 自动优选 / 故障切换"]
-    Relay -->|建立连接| Exit["固定落地节点"]
-    Exit -->|成功| Target["目标服务"]
-    Proto -->|UDP| Block["阻断本次请求"]
-    Relay -->|无可用中转| Block
-    Exit -->|连接或认证失败| Block
+第一次使用可以点 **载入示例**，在测试中心试试分流模拟。示例地址仅供演示。
 
-    classDef editor fill:#fff1ea,stroke:#ed835d,color:#803319
-    classDef chain fill:#eaf2ff,stroke:#689af1,color:#193d78
-    classDef good fill:#e0f7ef,stroke:#20aa90,color:#105b49
-    classDef stop fill:#ffeded,stroke:#df6666,color:#8b2525
-    class Editor,File editor
-    class Client,Proto,Relay chain
-    class Exit,Target,Direct good
-    class Block stop
-```
+1. **导入订阅**　选择客户端，粘贴服务商提供的 HTTPS 链接并点击「拉取订阅」。也可导入文件或粘贴文本。
+2. **选择中转**　从候选列表中勾选节点，选用手动、自动优选或故障切换。
+3. **指定落地**　填写落地信息或导入代理链接。小火箭使用设备上的节点备注。
+4. **设置分流**　勾选服务或填写域名，按需展开内网和 DNS 设置。
+5. **生成与导出**　复制、下载或扫码传输配置，在客户端导入并启用规则模式。
 
-保护规则优先匹配。对客户端已接管且识别出的保护域名，TCP 只走指定落地，UDP 显式拒绝。中转或落地失败时，该请求会被阻断。内网与保护域名重叠时，工作台会提示你先消除冲突。
+点击链路预览里的节点可返回修改。方案只保留在当前页面，刷新或关闭前请导出。
 
-| 试一试 | 匹配条件 | 预期去向 |
-| --- | --- | --- |
-| `api.anthropic.com` · TCP | 已选 Claude | 中转 → 固定落地 → 目标服务 |
-| `chatgpt.com` · UDP | 已选 OpenAI | 拒绝请求 |
-| `git.corp.example` | 内网填写 `corp.example` | 直连，可指定内网 DNS |
-| `mail.google.com` | 仅选 Gemini 预设 | 沿用原订阅规则 |
-
-> 固定落地节点后，服务商仍可能轮换公网 IP。需要确认地址时，请在客户端启用配置后核对实际出口。
-
-## 五步生成配置
-
-1. **客户端与订阅**　选择客户端，按提示拖入文件或粘贴原配置。Clash Verge Rev 可直接读取当前订阅。
-2. **中转节点**　选择策略，按名称或地区搜索候选节点。可以限定节点和提供器的范围。
-3. **落地节点**　填写 SOCKS5、HTTP 或 HTTPS 参数，也可粘贴代理链接自动解析。小火箭使用设备中的节点备注。
-4. **分流规则**　从 12 组服务预设中选择，或粘贴自定义域名和网址。在「内网直连」与「DNS 设置」中调整私有网段和解析方式。
-5. **生成与导出**　核对文件预览，复制、下载或扫码传输。缺少必填信息时，页面会带你回到对应步骤。
-
-点击链路预览中的任一节点即可返回编辑。手机上点 **查看链路预览** 展开。多个方案可分别保留当前步骤，刷新或关闭页面前请导出需要的配置。
-
-### 导入客户端
-
-| 客户端 | 导出格式 | 启用方法 |
-| --- | --- | --- |
-| Clash Verge Rev | `.js` | 粘贴到「订阅 → 全局扩展脚本」，保存并启用规则模式。 |
-| Mihomo | `.yaml` | 导入合并后的完整配置，在 `PCS · 中转选择` 中切换策略。 |
-| Shadowrocket（实验性） | `.conf` | 在首页分别添加中转和落地节点，二者备注须不同，且各自与工作台中填写的名称一致。导入后按下方步骤绑定。 |
+## 使用指南
 
 <details>
-<summary>小火箭首次绑定与扫码导入</summary>
+<summary><strong>订阅链接拉取失败，或者只有节点没有规则？</strong></summary>
 
-1. 在小火箭选择导入的配置，将全局路由设为「配置」，关闭「启用回退」。
-2. 打开落地节点的详情，将「代理通过」设为 `PCS-Relay`。
-3. 核对绑定后，将 `PCS-Exit` 从 `REJECT` 切换到指定落地。更新订阅后再次检查绑定。真机断链行为仍待验证。
+浏览器直接向订阅服务商请求数据。服务商限制跨域读取或要求跳转时，请从服务商处下载配置，在第一步切换到「本地文件」导入。
 
-**扫码传输** 使用手机系统相机打开接收页，下载配置或通过系统分享导入。配置经过压缩，二维码持有者可以还原其中的凭据。
+支持 Clash / Mihomo YAML、Shadowrocket 配置，以及纯文本或 Base64 编码的常见节点列表。只有节点链接时，生成的 Mihomo 配置让其他流量走「订阅节点」分组。部分特殊协议参数无法转换时会提示跳过的数量。
 
-**客户端唤起码** 适用于已有私有 HTTPS 文件直链的 YAML 或 .conf。配置超过单张二维码容量时，也可以直接下载文件。
+点击「刷新订阅」可更新列表。失败时保留上次可用的配置。更新后请核对中转范围并重新导出。
 
 </details>
 
-## 测试中心
+<details>
+<summary><strong>如何导入 Clash Verge Rev、Mihomo 或小火箭？</strong></summary>
 
-| 检查项目 | 使用时机 | 能确认什么 |
-| --- | --- | --- |
-| 配置自检 | 导出前 | 原配置能否解析、节点信息是否完整、域名是否冲突 |
-| 分流模拟 | 导出前 | 输入域名、网址或 IP，预览 TCP 和 UDP 的规则去向 |
-| 节点与整链 | 导入后 | 单测或批量测中转延迟，单独验证当前中转和落地组合能否连通 |
-| 出口 IP | 导入后 | 将浏览器本次请求使用的公网 IPv4 或 IPv6 与预期地址比较 |
+**Clash Verge Rev**　将生成的 JS 粘贴到「订阅 → 全局扩展脚本」。网页拉取方便预览和勾选中转，脚本实际读取客户端当前订阅。请确保两边使用同一订阅，已在客户端订阅也可以跳过网页拉取。
 
-**测速**　先在本机运行已导入配置的 Mihomo 或 Clash Verge Rev，再填写控制器地址和密钥，点击「读取当前链路」。测速通过本机控制器请求 `www.gstatic.com/generate_204`。连接失败时，检查浏览器的本地网络权限和控制器允许的网页来源。
+**Mihomo**　下载合并后的 YAML，在客户端中作为本地配置导入。通过 `PCS · 中转选择` 切换策略。配置以 Mihomo v1.19.35 校验，独立筛选中转时可能额外拉取一次 HTTP 提供器。
 
-**核对出口**　在分流步骤勾选「使用固定出口核对 IP」，重新生成并启用配置。确认浏览器流量经过客户端后，点击「检测当前出口」。ipify 会看到这次请求的公网地址，预期 IP 仅在本地比对。
+**Shadowrocket（实验性）**　网页可从节点列表提取备注，另行导入 .conf 可保留原规则。中转和落地备注必须不同，并分别与小火箭首页对应。
 
-## 本地运行与部署
+1. 在设备上添加订阅和落地节点，导入 .conf，全局路由选「配置」并关闭「启用回退」。
+2. 在落地节点详情中，将「代理通过」设为 `PCS-Relay`。
+3. 核对绑定后，把 `PCS-Exit` 从 `REJECT` 切换到落地节点。真机断链行为仍待验证。
 
-使用 Node.js 22.21+ 和 pnpm 10。在仓库根目录执行以下命令。
+</details>
+
+<details>
+<summary><strong>如何扫码传到手机？</strong></summary>
+
+选择「扫码传输」，用手机相机打开接收页，下载或分享给客户端。配置太大时，可使用自己托管的 HTTPS 配置文件直链生成客户端唤起码。
+
+配置文件、二维码和剪贴板可能包含凭据。只在可信设备间传递，提交问题前请先脱敏。
+
+</details>
+
+<details>
+<summary><strong>怎样确认分流、连接和出口 IP？</strong></summary>
+
+在 **测试中心** 使用配置自检和分流模拟。载入示例后，可以对比以下结果。
+
+| 测试目标 | 预计结果 |
+| --- | --- |
+| `api.anthropic.com` · TCP | 通过固定落地访问 |
+| `chatgpt.com` · UDP | 阻断请求 |
+| `git.corp.example` | 内网直连 |
+| `mail.google.com` | 沿用原订阅规则 |
+
+**节点与整链**　启用配置后，填写本机 Mihomo 控制器地址和密钥。可测单节点、批量测速，或通过整条代理链访问 `www.gstatic.com/generate_204`。连接失败时请核对本地网络权限及允许访问控制器的网页来源。
+
+**出口 IP**　在分流步骤勾选「使用固定出口核对 IP」，生成并启用配置，再点击「检测当前出口」。浏览器向 ipify 查询本次请求的出口，预期地址在本地比对。落地节点固定后，公网 IP 仍可能由服务商轮换。
+
+</details>
+
+<details>
+<summary><strong>本地开发与独立部署</strong></summary>
+
+使用 Node.js 22.21+ 和 pnpm 10。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-运行 `pnpm check`、`pnpm test`、`pnpm build` 完成类型检查、测试和构建。将 `dist/` 的内容部署到静态服务器，或下载 [Release](https://github.com/xiaonannet/proxy-chain-studio/releases/latest) 中的 Web ZIP，按 `SHA256SUMS.txt` 校验后解压部署。
+用 `pnpm check`、`pnpm test`、`pnpm build` 检查并构建。把 `dist/` 的内容部署到静态服务器，或下载 [Release](https://github.com/xiaonannet/proxy-chain-studio/releases/latest) 中的 Web ZIP，按 `SHA256SUMS.txt` 校验后解压部署。
 
-- 生成器以 Mihomo v1.19.35 校验。为隔离中转筛选，客户端可能额外拉取一次 HTTP 提供器。
-- `develop` 通过 CI 后自动部署 GitHub Pages。指向 `main` 历史且匹配项目版本的 `vX.Y.Z` 标签触发发布。
-- 方案保存在浏览器内存中。导出的文件、二维码和剪贴板可能包含凭据，分享或提交 Issue 前请先脱敏。
+`develop` 通过 CI 后更新 GitHub Pages。指向 `main` 历史且匹配项目版本的 `vX.Y.Z` 标签触发发布。
+
+</details>
+
+---
+
+[MIT 许可证](LICENSE)　·　[开发分支](https://github.com/xiaonannet/proxy-chain-studio/tree/develop)　·　[构建状态](https://github.com/xiaonannet/proxy-chain-studio/actions/workflows/ci.yml)

@@ -6,13 +6,18 @@ import { active, client, clients, modes, original, plan, rocket } from '../studi
 import { relayMissing, routeSummary, selectedRelays, sourceInfo, stepErrors } from '../progress'
 import { serviceIcons } from '../serviceIcons'
 
-defineProps<{ step: number }>()
+defineProps<{ step: number; busy: boolean }>()
 defineEmits<{ jump: [index: number, section?: 'intranet'] }>()
 
 const hasSource = computed(() => !!original.value.trim())
-const validated = computed(() => stepErrors.value.slice(0, 4).filter(error => !error).length)
+const ready = computed(() => stepErrors.value.slice(0, 4).filter((error, i) =>
+  !error && !(i === 1 && relayMissing.value)
+).length)
 const sourceDetail = computed(() => {
   if (sourceInfo.value.error) return hasSource.value ? '请检查原配置' : '待导入 YAML'
+  if (rocket.value && active.value.rocketCandidates.length) {
+    return active.value.rocketCandidates.length + ' 个候选备注' + (hasSource.value ? ' · 已有配置' : '')
+  }
   if (!hasSource.value) return rocket.value ? '新建配置' : '读取客户端当前订阅'
   const { nodeCount, providerCount } = sourceInfo.value
   if (rocket.value) return '合并已有 .conf 配置'
@@ -55,6 +60,7 @@ const hops = computed(() => [
 const defaultRoute = computed(() => {
   if (sourceInfo.value.error) return '待确认原配置'
   if (rocket.value && !hasSource.value) return '默认代理'
+  if (client.value === 'mihomo' && active.value.sources.yaml?.fromList) return '使用「订阅节点」分组'
   return sourceInfo.value.ruleCount ? '沿用 ' + sourceInfo.value.ruleCount + ' 条原规则' : '沿用原订阅规则'
 })
 </script>
@@ -68,7 +74,7 @@ const defaultRoute = computed(() => {
     <div class="timeline">
       <button v-for="(hop, i) in hops" :key="hop.label" type="button" class="hop"
         :class="{ current: step === i }"
-        :aria-current="step === i ? 'step' : undefined" @click="$emit('jump', i)">
+        :disabled="busy" :aria-current="step === i ? 'step' : undefined" @click="$emit('jump', i)">
         <span class="tile"><component :is="hop.icon" aria-hidden="true"/></span>
         <span class="details">
           <span class="caption">
@@ -99,16 +105,15 @@ const defaultRoute = computed(() => {
       </button>
     </div>
     <div class="routes">
-      <button type="button" @click="$emit('jump', 3, 'intranet')">
+      <button type="button" :disabled="busy" @click="$emit('jump', 3, 'intranet')">
         <Network/>内网直连
         <small v-if="routeSummary">{{ routeSummary.intranetDomains.length }} 个域名 · {{ routeSummary.intranetCidrs.length }} 个网段</small>
         <small v-else>检查规则</small>
       </button>
-      <button type="button" @click="$emit('jump', 0)"><Globe2/>其他流量<small>{{ defaultRoute }}</small></button>
+      <button type="button" :disabled="busy" @click="$emit('jump', 0)"><Globe2/>其他流量<small>{{ defaultRoute }}</small></button>
       <div class="readiness">
-        <div class="line"><b>配置完整度</b><span>{{ validated }} / 4</span></div>
-        <div class="meter" role="progressbar" aria-label="配置完整度" aria-valuemin="0" :aria-valuenow="validated" aria-valuemax="4">
-          <span v-for="i in 4" :key="i" :class="{ completed: i <= validated }"></span>
+        <div class="line"><b>{{ ready === 4 ? '配置已就绪' : '还有 ' + (4 - ready) + ' 项待完善' }}</b>
+          <button class="link" v-if="step !== 4 && !busy" @click="$emit('jump', relayMissing ? 1 : 4)">{{ ready === 4 ? '前往导出' : '去完善' }}<ChevronRight/></button>
         </div>
       </div>
     </div>
@@ -166,7 +171,6 @@ const defaultRoute = computed(() => {
 .routes small { margin-left: auto; text-align: right }
 .routes svg { width: 17px; height: 17px }
 .readiness { margin-top: 10px; font-size: 12px; color: var(--muted) }
-.meter { display: flex; gap: 5px; margin-top: 7px }
-.meter span { border-radius: 6px; background: var(--border); height: 5px; flex: 1 }
-.meter .completed { background: var(--teal) }
+.readiness .line { border-top: 1px solid var(--border); padding-top: 12px }
+.readiness button.link { width: auto; padding: 1px 0; gap: 2px; color: var(--action) }
 </style>

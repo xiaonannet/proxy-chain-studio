@@ -31,9 +31,20 @@ export const services = [
 ]
 export const lanRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
 
+export interface ImportInfo {
+  url: string
+  fileName: string
+  importedAt: number
+  skipped: number
+  fromList: boolean
+}
+
 export function blankWorkspace(name: string) {
   return {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
+    // Import metadata stays outside Plan. Neither scripts nor transfer codes serialize it.
+    sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
+    rocketCandidates: [] as string[],
     step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: false,
     selected: services.slice(0, 3).map(service => service.name),
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
@@ -51,6 +62,7 @@ export const active = computed(() => workspaces[current.value])
 export const client = computed(() => active.value.client)
 export const rocket = computed(() => client.value === 'shadowrocket')
 export const original = computed(() => rocket.value ? active.value.conf : active.value.yaml)
+export const sourceKey = computed(() => rocket.value ? 'conf' : 'yaml')
 export const fields = computed(() => active.value.plan)
 export const exit = computed(() => fields.value.exit)
 export const splitList = (value: string) => value.split(/[\s,，;；]+/).filter(Boolean)
@@ -121,6 +133,18 @@ export function toggleService(name: string) {
   active.value.selected = [...set]
 }
 
+export function removeCurrentWorkspace() {
+  const removed = current.value
+  if (removed === 0) return
+  // Synchronous watchers must always see a valid active workspace.
+  current.value = 0
+  workspaces.splice(removed, 1)
+  for (const workspace of workspaces) {
+    if (workspace.sampleOrigin === removed) workspace.sampleOrigin = 0
+    if (workspace.sampleOrigin > removed) workspace.sampleOrigin--
+  }
+}
+
 // Keep potentially large YAML parses independent of form edits and live previews.
 const parsedYaml = computed(() => {
   try { return parseConfig(active.value.yaml) }
@@ -128,14 +152,14 @@ const parsedYaml = computed(() => {
 })
 export const candidates = computed(() => {
   if (rocket.value) {
-    const names: string[] = []
+    const names = new Set(active.value.rocketCandidates)
     let inside = false
     for (const line of active.value.conf.split('\n')) {
       if (/^\s*\[/.test(line)) inside = /^\s*\[Proxy\]/i.test(line)
       const name = /^\s*([^#;=]+?)\s*=/.exec(line)?.[1]?.trim()
-      if (inside && name) names.push(name)
+      if (inside && name) names.add(name)
     }
-    return { nodes: names, providers: [] as string[] }
+    return { nodes: [...names], providers: [] as string[] }
   }
   try {
     return mihomoCandidates({ exit: { server: exit.value.server }, relayNames: [], providerNames: [] }, parsedYaml.value || {})

@@ -12,11 +12,17 @@ const strategies = {
 }
 const search = ref('')
 const count = computed(() => plan.value.relayNames.length + plan.value.providerNames.length)
+const selected = computed(() => [
+  ...plan.value.relayNames.map(name => ({ name, key: 'relayNames' as const, found: candidates.value.nodes.includes(name) })),
+  ...plan.value.providerNames.map(name => ({ name, key: 'providerNames' as const, found: candidates.value.providers.includes(name) })),
+])
+const compareList = computed(() => rocket.value ? active.value.rocketCandidates.length > 0 : !!original.value.trim())
+const showStale = computed(() => compareList.value && selected.value.some(item => !item.found))
 const nodeItems = computed(() => [
   ...candidates.value.nodes.map(name => ({ name, key: 'relayNames' as const })),
   ...candidates.value.providers.map(name => ({ name, key: 'providerNames' as const })),
 ].filter(({ name }) => name.toLowerCase().includes(search.value.toLowerCase())))
-const showNames = ref(rocket.value || !!count.value)
+const showNames = ref(!original.value && !!count.value)
 const custom = ref(fields.value.relayNames.join('\n'))
 const providers = ref(fields.value.providerNames.join('\n'))
 function changeNames() {
@@ -54,7 +60,8 @@ function clear() {
       <h3>中转范围</h3>
       <button class="link" @click="$emit('source')"><ArrowLeft/>{{ original ? '更换配置' : '导入原配置' }}</button>
     </div>
-    <div v-if="original.trim() && (candidates.nodes.length || candidates.providers.length)" class="pool">
+    <div v-if="showStale" class="warning" role="status">{{ rocket ? '订阅中找不到部分已填备注，请核对小火箭首页。' : '部分已选节点在新订阅中找不到。请核对下方标记或重新选择。' }}</div>
+    <div v-if="candidates.nodes.length || candidates.providers.length" class="pool">
       <label class="search"><Search/><input v-model.trim="search" type="search" placeholder="搜索节点或地区" aria-label="搜索节点"></label>
       <div class="checklist">
         <label v-for="{ name, key } of nodeItems.slice(0, 100)" :key="key + name">
@@ -66,11 +73,15 @@ function clear() {
       </div>
     </div>
     <div v-else-if="!rocket && !original" class="policy">
-      <Check/><div><b>自动读取当前订阅</b><p>脚本会过滤流量提示和不可用的中转类型。要从列表勾选节点，可以在上一步导入订阅 YAML。</p></div>
+      <Check/><div><b>自动读取当前订阅</b><p>脚本会过滤流量提示和不可用的中转类型。要从列表勾选节点，可返回上一步拉取订阅或导入文件。</p></div>
     </div>
     <div class="line">
-      <b class="scope">{{ count ? '已指定 ' + count + ' 项' : rocket ? '待填写中转节点' : '使用全部合格节点' }}</b>
+      <b class="scope">{{ count ? '已指定 ' + count + ' 项' : rocket ? '请勾选节点或填写备注' : '默认使用全部合格节点' }}</b>
       <button v-if="count" class="link" @click="clear">{{ rocket ? '清空' : '恢复全部' }}</button>
+    </div>
+    <div v-if="count && !rocket" class="chips chosen">
+      <button v-for="item of selected" :key="item.key + item.name" :class="{ missing: compareList && !item.found }"
+        :title="'移除 ' + item.name" @click="toggle(item.name, item.key)">{{ item.name }}{{ compareList && !item.found ? ' · 未找到' : '' }} ×</button>
     </div>
     <label v-if="rocket">小火箭首页的中转节点备注
       <textarea v-model="active.manualNames" placeholder="每行一个，与小火箭首页完全一致" rows="4"></textarea>
@@ -106,6 +117,9 @@ function clear() {
 .search input:focus { box-shadow: inset 0 0 0 2px var(--accent) }
 .policy { display: flex; padding: 17px; gap: 10px; border-radius: 11px; background: var(--mint) }
 .policy svg, .scope { color: var(--teal) }
+.chosen { max-height: 125px; overflow: auto; padding: 3px }
+.chosen button { overflow-wrap: anywhere; max-width: 100%; text-align: left; background: var(--mint); color: var(--teal) }
+.chosen button.missing { color: var(--action); background: var(--peach) }
 .policy p { margin-top: 4px; font-size: 13px; color: var(--secondary) }
 .expand { padding: 10px 13px; justify-content: space-between; background: var(--soft) }
 .expand[aria-expanded=true] svg { transform: rotate(180deg) }

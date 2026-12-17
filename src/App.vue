@@ -145,8 +145,8 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
           </p>
           <footer class="step-actions" :class="{ pinned: !isFinal }">
             <button v-if="step" class="btn back" @click="jump(step-1)"><ArrowLeft/>上一步</button>
-            <button v-else class="plain local" @click="panel = 'privacy'"><ShieldCheck/>仅在本机处理</button>
-            <button v-if="!isFinal && !exitBusy" class="btn primary next-step" :disabled="sourceBusy" @click="next">
+            <button v-else class="plain local" @click="panel = 'privacy'"><ShieldCheck/>本地解析</button>
+            <button v-if="!isFinal && !exitBusy && !sourceBusy" class="btn primary next-step" @click="next">
               {{ step === exportStep - 1 ? '生成配置' : '下一步' }}
               <span v-if="step < exportStep - 1"> · {{ steps[step + 1].label }}</span><ArrowRight/>
             </button>
@@ -158,7 +158,7 @@ onUnmounted(() => window.removeEventListener('hashchange', receive))
             <Waypoints/>{{ previewOpen ? '收起链路预览' : '查看链路预览' }}<ChevronDown/>
           </button>
           <div :class="{ expanded: previewOpen }" class="preview-content">
-            <FlowMap :step="step" @jump="jump"/>
+            <FlowMap :step="step" :busy="sourceBusy || exitBusy" @jump="jump"/>
           </div>
         </aside>
       </div>

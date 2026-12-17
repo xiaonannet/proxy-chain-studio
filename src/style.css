@@ -126,6 +126,7 @@ main.frame { padding: 30px 0 52px }
   position: sticky; bottom: 0; z-index: 1; background: var(--surface);
   box-shadow: 0 -8px 8px -6px var(--surface);
 }
+.editor:has(.source-step) .step-actions { position: static }
 .step-body :is(input, textarea, button, summary), .editor > .error { scroll-margin-bottom: 104px }
 .step-actions .local { padding-inline: 0; color: var(--teal); font-size: 13px }
 .step-actions .local:hover { background: none; text-decoration: underline }
@@ -187,6 +188,7 @@ ol.note { padding-left: 34px }
   .editor { padding: 23px 22px 0 }
 }
 @media (max-width: 900px) {
+  .step-actions.pinned { position: static }
   .layout { grid-template-columns: 1fr }
   .live { grid-row: 1; position: static }
   .preview-toggle { display: flex; padding: 10px 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); width: 100%; color: var(--secondary); font-size: 13px }

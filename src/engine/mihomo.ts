@@ -301,7 +301,7 @@ export function vergeScript(plan: Plan): string {
 export function parseConfig(original: string): Entry {
   let source: unknown
   try {
-    source = original.trim() ? parse(original, { merge: true, maxAliasCount: 100 }) : {}
+    source = original.trim() ? parse(original, { merge: true, maxAliasCount: 100, logLevel: 'error' }) : {}
   } catch {
     throw new Error('无法读取 Mihomo YAML，请检查缩进和重复字段')
   }
