@@ -1,4 +1,5 @@
 import { computed, reactive, ref, toRaw } from 'vue'
+import { services } from './servicePresets'
 import { validatePlan } from './engine/inputs'
 import { egressHost, secondaryEgressHost } from './engine/egress'
 import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
@@ -11,24 +12,7 @@ export const clients = {
   shadowrocket: { label: 'Shadowrocket', format: '小火箭配置', extension: 'conf' },
 }
 export const modes = { auto: '自动优选', manual: '手动选择', fallback: '故障切换' }
-export const services = [
-  { name: 'OpenAI', sub: 'ChatGPT · Codex · Sora', domains: ['openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com', 'sora.com'] },
-  { name: 'Claude', sub: 'Claude Code · Anthropic', domains: [
-    'claude.ai', 'claude.com', 'clau.de', 'anthropic.com', 'claudeusercontent.com', 'claude.app',
-    'claudemcpclient.com', 'claudemcpcontent.com', 'anthropic.auth0.com', 'anthropic.com.cdn.cloudflare.net',
-    'servd-anthropic-website.b-cdn.net', 'anthropic-com.ghost.io',
-  ] },
-  { name: 'Gemini', sub: 'Google AI Studio', domains: ['gemini.google.com', 'aistudio.google.com', 'ai.google.dev', 'generativelanguage.googleapis.com'] },
-  { name: 'GitHub Copilot', sub: 'Copilot Chat · API', domains: ['githubcopilot.com', 'copilot.github.com', 'copilot.githubusercontent.com', 'copilot-proxy.githubusercontent.com'] },
-  { name: 'Cursor', sub: 'Anysphere', domains: ['cursor.com', 'cursor.sh', 'anysphere.co'] },
-  { name: 'Grok', sub: 'xAI', domains: ['grok.com', 'x.ai'] },
-  { name: 'Kiro', sub: 'Amazon Q', domains: ['kiro.dev', 'amazonq.aws.dev'] },
-  { name: 'Perplexity', sub: 'Search · API', domains: ['perplexity.ai', 'pplx.ai'] },
-  { name: 'OpenRouter', sub: 'API', domains: ['openrouter.ai'] },
-  { name: 'Hugging Face', sub: 'Hub · Inference', domains: ['huggingface.co', 'hf.co'] },
-  { name: 'DeepSeek', sub: 'Chat · API', domains: ['deepseek.com'] },
-  { name: 'hCaptcha', sub: '共享验证码服务', domains: ['hcaptcha.com'] },
-]
+export { services } from './servicePresets'
 export const lanRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
 
 export interface ImportInfo {
@@ -54,7 +38,7 @@ export function blankWorkspace(name: string) {
     sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
     rocketCandidates: [] as string[],
     step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: false,
-    selected: services.slice(0, 3).map(service => service.name),
+    selected: ['OpenAI', 'Claude', 'Gemini'],
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
     plan: {
       exit: newExit('住宅出口'),
@@ -193,11 +177,18 @@ export function newWorkspace(kind: 'blank' | 'copy' | 'sample') {
   panel.value = undefined
 }
 
-export function toggleService(name: string) {
+export function toggleServices(names: string[]) {
   const set = new Set(active.value.selected)
-  if (set.has(name)) set.delete(name)
-  else set.add(name)
+  const clear = names.every(name => set.has(name))
+  for (const name of names) {
+    if (clear) set.delete(name)
+    else set.add(name)
+  }
   active.value.selected = [...set]
+}
+
+export function toggleService(name: string) {
+  toggleServices([name])
 }
 
 export function removeCurrentWorkspace() {

@@ -1,5 +1,16 @@
 # 更新记录
 
+## [0.3.0] - 2026-12-17
+
+### 新增
+
+- 分流规则分为「AI 服务」「常用服务」「社交与通讯」三类，共 27 个预设。支持按分类全选、清空，以及按服务名、中文别名和域名搜索。
+- Google 和 YouTube 可独立勾选、分别指定落地。分流模拟增加 Google、YouTube 和 Gemini 快捷测试目标。
+
+### 使用说明
+
+默认仍只勾选 OpenAI、Claude 和 Gemini。Google 会覆盖 Gmail 等 `google.com` 子域名，同时勾选 Gemini 时，更具体的 Gemini 规则优先。预设仅覆盖收录的域名及其子域名。
+
 ## [0.2.0] - 2026-12-17
 
 ### 新增
@@ -30,5 +41,6 @@
 
 小火箭需要在设备上绑定中转组。固定落地节点后，实际公网 IP 仍取决于服务商。
 
+[0.3.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.0
 [0.2.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.2.0
 [0.1.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.1.0

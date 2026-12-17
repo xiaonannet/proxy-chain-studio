@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watchPostEffect } from 'vue'
-import { Check, ChevronDown, Globe2, Network, Puzzle } from 'lucide-vue-next'
+import { ChevronDown, Globe2, Network } from 'lucide-vue-next'
 import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
-import { serviceIcons } from '../serviceIcons'
-import { active, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups, services, toggleService } from '../studio'
+import ServiceIcon from './ServiceIcon.vue'
+import ServicePicker from './ServicePicker.vue'
+import { active, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
 
 const showDomains = ref(false)
 const lan = ref<HTMLDetailsElement>()
@@ -15,7 +16,6 @@ function openIntranet() {
   lan.value.querySelector('textarea')?.focus()
 }
 defineExpose({ openIntranet })
-const allSelected = computed(() => active.value.selected.length === services.length)
 const protectedDomains = computed(() => {
   if (!plan.value.aiDomains.length) return []
   try {
@@ -43,27 +43,14 @@ watchPostEffect(() => {
 
 <template>
   <section class="routing stack">
-    <div class="line presets">
-      <b>经固定出口访问 <small>已选 {{ active.selected.length }} / {{ services.length }}</small></b>
-      <button class="link" @click="active.selected = allSelected ? [] : services.map(s => s.name)">
-        {{ allSelected ? '清空预设' : '全选服务' }}
-      </button>
-    </div>
-    <div class="tile-grid" role="group" aria-label="预设服务">
-      <button v-for="item in services" :key="item.name" class="tile" :aria-pressed="active.selected.includes(item.name)"
-        :title="item.name + ' · ' + item.sub + ' · ' + item.domains.length + ' 个域名'" @click="toggleService(item.name)">
-        <span class="logo"><img v-if="serviceIcons[item.name]" :src="serviceIcons[item.name]" alt=""><Puzzle v-else/></span>
-        <span>{{ item.name }}</span>
-        <span class="tick"><Check v-if="active.selected.includes(item.name)"/></span>
-      </button>
-    </div>
+    <ServicePicker/>
     <div v-if="exits.length > 1 && serviceGroups.length" class="assignments">
       <div class="line wrap">
         <b>为服务指定落地</b>
         <small>默认落地 1，故障时不切换出口</small>
       </div>
       <label v-for="item in serviceGroups" :key="item.name" class="assignment">
-        <span class="logo"><img v-if="serviceIcons[item.name]" :src="serviceIcons[item.name]" alt=""><Puzzle v-else/></span>
+        <ServiceIcon :name="item.name"/>
         <span>{{ item.name }}</span>
         <select :aria-label="item.name + ' 使用的落地'" :value="active.serviceTargets[item.name] ?? 1"
           @change="active.serviceTargets[item.name] = Number(($event.target as HTMLSelectElement).value)">
@@ -161,22 +148,7 @@ watchPostEffect(() => {
 .test-route { flex-direction: row; align-items: start; gap: 9px; cursor: pointer }
 .test-route input { width: 16px; height: 16px; accent-color: var(--accent); margin: 2px 0; flex-shrink: 0 }
 .test-route small { font-weight: 400; margin-left: 4px; font-size: 12px }
-.presets, .custom { flex-wrap: wrap }
-.presets small { margin-left: 6px; font-weight: 450; font-size: 12px }
-.tile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px }
-.tile {
-  text-align: left; justify-content: flex-start; padding: 9px; min-height: 45px; gap: 7px;
-  font-size: 13px; font-weight: 550; border: 1px solid var(--line); border-radius: 9px;
-  color: var(--secondary); overflow-wrap: anywhere;
-}
-.tile:hover { border-color: var(--accent) }
-.tile[aria-pressed="true"] { border-color: var(--accent); background: var(--peach); color: var(--ink) }
-.logo { display: grid; place-items: center; background: white; width: 24px; height: 24px; border-radius: 7px; flex: none; color: #14949a }
-.logo img, .logo svg { width: 19px; height: 19px }
-.tick { width: 15px; height: 15px; flex: none; border: 1px solid var(--line); border-radius: 5px; margin-left: auto }
-.tick svg { width: 13px; height: 13px; stroke-width: 3 }
-.tile[aria-pressed="true"] .tick { color: white; background: var(--accent); border-color: var(--accent) }
-.custom { margin-bottom: 8px }
+.custom { flex-wrap: wrap; margin-bottom: 8px }
 .custom svg, summary svg:last-child { width: 15px; height: 15px }
 textarea { display: block }
 .domains { display: flex; flex-wrap: wrap; gap: 5px; max-height: 155px; overflow: auto; margin-top: 10px }
@@ -192,17 +164,12 @@ summary svg:first-child { color: var(--teal); width: 17px }
 details[open] summary svg:last-child, .up { transform: rotate(180deg) }
 details .stack { padding: 0 0 12px; gap: 10px }
 [aria-invalid="true"] { border-color: var(--accent) }
-@container (max-width: 645px) {
-  .tile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-}
 @container (max-width: 480px) {
   .assignments { padding: 12px }
   .assignment { grid-template-columns: auto 1fr }
   .assignment select { grid-column: span 2 }
   .custom-grid { grid-template-columns: 1fr }
-  .tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px }
   .pair { grid-template-columns: 1fr }
-  .tile { font-size: 12px; padding: 6px; gap: 5px }
   .advanced summary { gap: 6px }
   summary small { font-size: 12px }
 }

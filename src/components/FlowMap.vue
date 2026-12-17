@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, ChevronDown, ChevronRight, Globe2, Laptop, LockKeyhole, Network, Puzzle,
+import { Check, ChevronDown, ChevronRight, Globe2, Laptop, LockKeyhole, Network,
   Router, ShieldCheck, Smartphone, Waypoints } from 'lucide-vue-next'
 import { active, client, clients, exits, modes, original, plan, rocket, serviceGroups } from '../studio'
 import { relayMissing, routeSummary, selectedRelays, sourceInfo, stepErrors } from '../progress'
-import { serviceIcons } from '../serviceIcons'
+import ServiceIcon from './ServiceIcon.vue'
 
 defineProps<{ step: number; busy: boolean }>()
 defineEmits<{ jump: [index: number, section?: 'intranet'] }>()
@@ -94,11 +94,8 @@ const defaultRoute = computed(() => {
               <span v-if="landing.auth" title="已填写认证信息"><LockKeyhole aria-label="已填写认证信息"/></span>
             </template>
           </span>
-          <span v-if="i === 3 && active.selected.length" class="logos" :title="active.selected.join('、')">
-            <span v-for="service in active.selected.slice(0, 5)" :key="service">
-              <img v-if="serviceIcons[service]" :src="serviceIcons[service]" :alt="service">
-              <Puzzle v-else :aria-label="service"/>
-            </span>
+          <span v-if="i === 3 && active.selected.length" class="logos" role="img" :aria-label="active.selected.join('、')" :title="active.selected.join('、')">
+            <ServiceIcon v-for="service in active.selected.slice(0, 5)" :key="service" :name="service"/>
             <small v-if="active.selected.length > 5">+{{ active.selected.length - 5 }}</small>
           </span>
           <small v-else-if="hop.detail" :title="hop.detail">{{ hop.detail }}</small>
@@ -171,8 +168,7 @@ const defaultRoute = computed(() => {
 .edit { width: 16px; height: 16px; color: var(--muted) }
 .hop:hover .edit { color: var(--action) }
 .logos { margin-top: 3px; gap: 4px }
-.logos span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: #fff; border: 1px solid #e8ebf2; color: #4a5472 }
-.logos img, .logos svg { width: 16px; height: 16px }
+.logos .service-icon { border: 1px solid #e8ebf2 }
 .routes { border-top: 1px solid var(--border); padding: 11px var(--inset) 19px }
 .routes button { width: 100% }
 .routes button:not(.btn) { padding: 7px 0; justify-content: flex-start; color: var(--secondary); font-size: 13px }
