@@ -27,12 +27,29 @@
 1. **导入订阅**　选择客户端，粘贴服务商提供的 HTTPS 链接并点击「拉取订阅」。也可导入文件或粘贴文本。
 2. **选择中转**　从候选列表中勾选节点，选用手动、自动优选或故障切换。
 3. **指定落地**　可直接粘贴 `地址:端口:用户名:密码` 或 `socks5://用户名:密码@地址:端口`。点「添加落地」可继续添加。小火箭使用设备上的节点备注。
-4. **设置分流**　勾选服务，有多个落地时用下拉框逐个指定。也可按落地填写自定义域名，调整内网和 DNS 设置。
+4. **设置分流**　按分类勾选服务，也能搜名称、中文别名或域名。有多个落地时用下拉框逐个指定，也可按落地填写自定义域名。
 5. **生成与导出**　复制、下载或扫码传输配置，在客户端导入并启用规则模式。
 
 点击链路预览里的节点可返回修改。方案只保留在当前页面，刷新或关闭前请导出。
 
 ## 使用指南
+
+<details>
+<summary><strong>怎样为 Google、YouTube 和 Gemini 分别选落地？</strong></summary>
+
+第四步默认只勾选 OpenAI、Claude 和 Gemini。在「常用服务」勾选 Google 和 YouTube，再到「为服务指定落地」分别选择出口。「全选本类」和「清空本类」只影响所在分类。
+
+| 分类 | 可选服务 |
+| --- | --- |
+| AI 服务 | OpenAI、Claude、Gemini、GitHub Copilot、Cursor、Grok、Kiro、Perplexity、OpenRouter、Hugging Face、DeepSeek |
+| 常用服务 | Google、YouTube、GitHub、Wikipedia、Bing、Netflix、Spotify、hCaptcha |
+| 社交与通讯 | X、Telegram、Instagram、Discord、Facebook、Reddit、WhatsApp、LinkedIn |
+
+Google 覆盖 `google.com` 及其子域名，包括 Gmail。单独勾选 Gemini 时，`gemini.google.com` 等更具体的规则优先。YouTube 包含播放和缩略图域名，可独立选择。用「测试中心 → 分流模拟」检查每个域名实际匹配的规则。
+
+预设只匹配列出的域名及其子域名。共享登录页、其他地区站点和直接通过 IP 联网的应用可能走其他规则。
+
+</details>
 
 <details>
 <summary><strong>如何让 OpenAI 和 Claude 使用不同的出口？</strong></summary>
