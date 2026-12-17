@@ -56,7 +56,7 @@ const simulated = computed(() => {
     const problem = stepErrors.value.find(Boolean)
     return {
       paths: ['保护域名', modes[plan.value.relayMode], '落地 ' + action + (problem ? ' · 待完善' : '')],
-      note: problem || (rocket.value ? '小火箭需先绑定中转并启用落地节点。' : '落地连接失败时请求会被阻断。'),
+      note: problem || (rocket.value ? '这是规则目标。手机上需确认该落地的「代理通过」为 PCS-Relay，并已选用这个落地。' : '落地连接失败时请求会被阻断。'),
     }
   } catch (error) { return { paths: [], note: (error as Error).message } }
 })

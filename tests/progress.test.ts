@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { readTransfer, secureTransferLink } from '../src/engine/transfer'
+import { shadowrocketSelections } from '../src/engine/shadowrocket'
 import { active, blankWorkspace, clearSession, current, generate, newWorkspace, panel, sessionId, workspaces } from '../src/studio'
 import { checkSource, exportStep, goTo, missingStep, relayMissing, routeSummary, selectedRelays,
   sourceInfo, step, stepErrors } from '../src/progress'
@@ -66,6 +68,23 @@ describe('guided configuration', () => {
     expect(generate().text).toContain('PCS-Relay')
     active.value.client = 'mihomo'
     expect(missingStep.value).toBe(0)
+  })
+
+  it('keeps the Shadowrocket preselection local to one export, including the QR payload', async () => {
+    active.value.client = 'shadowrocket'
+    newWorkspace('sample')
+    const normal = generate()
+    const chosen = generate([active.value.additional[0].rocketName])
+    expect(chosen.compact).toBe(chosen.text)
+    expect(chosen.text).toContain('select=1, policy-select-name=美国住宅 B')
+    expect(chosen.text).toContain('美国住宅 A, select=0, policy-select-name=REJECT')
+    const packet = await secureTransferLink({ client: chosen.client, text: chosen.compact }, 'https://studio.example/')
+    const received = await readTransfer(new URL(packet.link).hash, packet.code)
+    expect(received.text).toBe(chosen.text)
+    expect(shadowrocketSelections(received.text).map(entry => entry.preselected)).toEqual([false, true])
+    expect(generate()).toEqual(normal)
+    active.value.client = 'mihomo'
+    expect(generate(['美国住宅 B'])).toEqual(generate())
   })
 
   it('updates normalized domain counts, flags overlaps and restores each plan’s progress', () => {

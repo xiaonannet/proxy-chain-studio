@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Plan } from '../src/engine/model'
-import { shadowrocketConf } from '../src/engine/shadowrocket'
+import { shadowrocketConf, shadowrocketSelections } from '../src/engine/shadowrocket'
 
 const plan: Plan = {
   exit: {
@@ -89,10 +89,10 @@ describe('Shadowrocket export', () => {
 
   it('binds each service to exactly one gated exit, with the shared relay and specific suffix first', () => {
     const result = shadowrocketConf(multiple, original)
-    expect(result.match(/^PCS-Relay = .*$/gm)).toEqual(['PCS-Relay = select, 中转 A, 中转 B, select=1'])
+    expect(result.match(/^PCS-Relay = .*$/gm)).toEqual(['PCS-Relay = select, 中转 A, 中转 B, select=1, policy-select-name=中转 B'])
     expect(result.match(/^PCS-Exit.* = .*$/gm)).toEqual([
-      'PCS-Exit = select, REJECT, 固定出口, select=0',
-      'PCS-Exit-2 = select, REJECT, US Home, select=0',
+      'PCS-Exit = select, REJECT, 固定出口, select=0, policy-select-name=REJECT',
+      'PCS-Exit-2 = select, REJECT, US Home, select=0, policy-select-name=REJECT',
     ])
     expect(result).toContain('将 PCS-Exit-2 从 REJECT 切至「US Home」')
     for (const domain of multiple.aiDomains) {
@@ -103,6 +103,45 @@ describe('Shadowrocket export', () => {
     for (const value of [secondary.server, secondary.username, secondary.password]) expect(result).not.toContain(value)
     expect(shadowrocketConf(multiple, result)).toBe(result)
     expect(shadowrocketConf(plan, result)).toBe(shadowrocketConf(plan, original))
+  })
+
+  it('preselects just the confirmed device aliases and keeps the block option for every exit', () => {
+    const text = shadowrocketConf(multiple, original, [secondary.name])
+    expect(text).toContain('PCS-Exit = select, REJECT, 固定出口, select=0, policy-select-name=REJECT')
+    expect(text).toContain('PCS-Exit-2 = select, REJECT, US Home, select=1, policy-select-name=US Home')
+    expect(text).toContain('close-if-proxy-chain-missing = true')
+    expect(text).not.toContain('将 PCS-Exit-2 从 REJECT')
+    expect(shadowrocketSelections(text)).toEqual([
+      { name: plan.exit.name, group: 'PCS-Exit', preselected: false },
+      { name: secondary.name, group: 'PCS-Exit-2', preselected: true },
+    ])
+    expect(text.split('[Rule]')[1]).toBe(shadowrocketConf(multiple, original).split('[Rule]')[1])
+    for (const node of [plan.exit, secondary]) {
+      for (const value of [node.username, node.password, node.server]) expect(text).not.toContain(value)
+    }
+    expect(shadowrocketConf(multiple, text, [secondary.name])).toBe(text)
+    expect(shadowrocketConf(multiple, text)).toBe(shadowrocketConf(multiple, original))
+  })
+
+  it('requires an exact confirmation, and cannot activate a chain without a relay', () => {
+    const text = shadowrocketConf(plan, '', [plan.exit.name])
+    expect(text).toContain('PCS-Exit = select, REJECT, 固定出口, select=1, policy-select-name=固定出口')
+    expect(shadowrocketSelections(text)[0].preselected).toBe(true)
+    expect(shadowrocketConf(plan, '', ['固定出口 2'])).toEqual(shadowrocketConf(plan, ''))
+    const unavailable = shadowrocketConf({ ...plan, relayNames: [] }, text, [plan.exit.name])
+    expect(unavailable).toContain('DOMAIN-SUFFIX,ai.example,REJECT')
+    expect(shadowrocketSelections(unavailable)).toEqual([])
+    expect(unavailable).not.toContain('policy-select-name=')
+  })
+
+  it('recognizes old safe files on the receiving device and ignores outside groups', () => {
+    const old = shadowrocketConf(plan, '').replaceAll(/, policy-select-name=[^\n]+/g, '')
+    expect(shadowrocketSelections(old.replaceAll('\n', '\r\n'))).toEqual([
+      { name: plan.exit.name, group: 'PCS-Exit', preselected: false },
+    ])
+    expect(shadowrocketSelections('[Proxy Group]\nPCS-Exit = select, REJECT, Home, select=1, policy-select-name=Home')).toEqual([])
+    const indented = shadowrocketConf(plan, '[General]\n  [ Proxy Group ] # existing\n[Rule]\nFINAL,PROXY', [plan.exit.name])
+    expect(shadowrocketSelections(indented)[0].preselected).toBe(true)
   })
 
   it('fails closed when all relays are missing or a numbered landing no longer exists', () => {
