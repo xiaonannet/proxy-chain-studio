@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ArrowLeft, Check, ChevronDown, ListOrdered, MousePointerClick, Search, Zap } from 'lucide-vue-next'
 import { active, candidates, fields, modes, plan, rocket, lines, original } from '../studio'
+import { isSubscriptionNotice } from '../engine/mihomo'
 import { selectedRelays } from '../progress'
 
 defineEmits<{ source: [] }>()
@@ -11,6 +12,8 @@ const strategies = {
   fallback: { icon: ListOrdered, hint: '按候选顺序选择可用中转，故障时自动切换。' },
 }
 const search = ref('')
+const showNotices = ref(false)
+const noticeCount = computed(() => candidates.value.nodes.filter(isSubscriptionNotice).length)
 const count = computed(() => plan.value.relayNames.length + plan.value.providerNames.length)
 const selected = computed(() => [
   ...plan.value.relayNames.map(name => ({ name, key: 'relayNames' as const, found: candidates.value.nodes.includes(name) })),
@@ -21,7 +24,7 @@ const showStale = computed(() => compareList.value && selected.value.some(item =
 const nodeItems = computed(() => [
   ...candidates.value.nodes.map(name => ({ name, key: 'relayNames' as const })),
   ...candidates.value.providers.map(name => ({ name, key: 'providerNames' as const })),
-].filter(({ name }) => name.toLowerCase().includes(search.value.toLowerCase())))
+].filter(({ name, key }) => (key !== 'relayNames' || showNotices.value || plan.value.relayNames.includes(name) || !isSubscriptionNotice(name)) && name.toLowerCase().includes(search.value.toLowerCase())))
 const showNames = ref(!original.value && !!count.value)
 const custom = ref(fields.value.relayNames.join('\n'))
 const providers = ref(fields.value.providerNames.join('\n'))
@@ -63,17 +66,21 @@ function clear() {
     <div v-if="showStale" class="warning" role="status">{{ rocket ? '订阅中找不到部分已填备注，请核对小火箭首页。' : '部分已选节点在新订阅中找不到。请核对下方标记或重新选择。' }}</div>
     <div v-if="candidates.nodes.length || candidates.providers.length" class="pool">
       <label class="search"><Search/><input v-model.trim="search" type="search" placeholder="搜索节点或地区" aria-label="搜索节点"></label>
+      <div v-if="noticeCount" class="line wrap notice-toggle">
+        <small>发现 {{ noticeCount }} 个疑似订阅提示，可按需选择。</small>
+        <button class="link" @click="showNotices = !showNotices">{{ showNotices ? '隐藏疑似提示' : '显示疑似提示' }}</button>
+      </div>
       <div class="checklist">
         <label v-for="{ name, key } of nodeItems.slice(0, 100)" :key="key + name">
           <input type="checkbox" :checked="plan[key].includes(name)" @change="toggle(name, key)">
-          {{ name }}<small>{{ key === 'providerNames' ? '提供器' : '节点' }}</small>
+          {{ name }}<small>{{ key === 'providerNames' ? '提供器' : isSubscriptionNotice(name) ? '疑似提示' : '节点' }}</small>
         </label>
         <p v-if="!nodeItems.length" class="hint">没有匹配项，请换个关键词。</p>
         <p v-else-if="nodeItems.length > 100" class="hint">共 {{ nodeItems.length }} 项，显示前 100 项，可搜索更多节点。</p>
       </div>
     </div>
     <div v-else-if="!rocket && !original" class="policy">
-      <Check/><div><b>自动读取当前订阅</b><p>脚本会过滤流量提示和不可用的中转类型。要从列表勾选节点，可返回上一步拉取订阅或导入文件。</p></div>
+      <Check/><div><b>自动读取当前订阅</b><p>自动选择时会跳过疑似订阅提示及不可用的中转类型。要从列表勾选节点，可返回上一步拉取订阅或导入文件。</p></div>
     </div>
     <div class="line">
       <b class="scope">{{ count ? '已指定 ' + count + ' 项' : rocket ? '请勾选节点或填写备注' : '默认使用全部合格节点' }}</b>
@@ -109,6 +116,7 @@ function clear() {
 .mode-tabs svg { width: 17px }
 .hint { margin-top: -6px }
 .pool { border: 1px solid var(--line); border-radius: 12px; overflow: hidden }
+.notice-toggle { padding: 8px 15px }
 .checklist { padding: 0 15px }
 .checklist p { padding: 15px 0 }
 .search { display: flex; position: relative }

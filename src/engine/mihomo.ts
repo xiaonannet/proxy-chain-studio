@@ -3,7 +3,7 @@ import type { Plan } from './model'
 
 type Entry = Record<string, unknown>
 type Endpoint = Pick<Plan['exit'], 'server'>
-type RelayFilter = Pick<Plan, 'relayNames' | 'providerNames'> & { exit: Endpoint; extraExits?: Endpoint[] }
+type RelayFilter = Pick<Plan, 'relayNames' | 'providerNames'> & { exit: Endpoint; extraExits?: Endpoint[]; includeNotices?: boolean }
 type Stamp = {
   prefix: string
   policy: Record<string, unknown>
@@ -12,10 +12,14 @@ type Stamp = {
   sources: string[]
 }
 
+export const subscriptionNoticePattern = '剩余|剩餘|到期|过期|過期|官网|官網|套餐|重置|订阅|訂閱|有效期|流量(?:剩余|剩餘|已用|用尽|查询|超出|不足|统计|更新)|流量\\s*[:：]\\s*\\d+(?:\\.\\d+)?\\s*(?:[KMGT]i?B|%)|^\\s*流量\\s*$|traffic remaining|expire|reset in'
+export const isSubscriptionNotice = (name: string) => new RegExp(subscriptionNoticePattern, 'i').test(name)
+
 // These two functions are also emitted by vergeScript. Keep their runtime
 // dependencies local or pass them as explicit arguments.
-function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
-  const excluded = '剩余|到期|过期|過期|官网|官網|套餐|流量|重置|订阅|訂閱|traffic|expire|reset in'
+function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry, excluded = subscriptionNoticePattern) {
+  // Traffic multipliers are ordinary node metadata. Keep the expression
+  // compatible with both JavaScript and Mihomo's Go regular expressions.
   const statusName = new RegExp(excluded, 'i')
   const protocols = new Set([
     'ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'snell',
@@ -56,7 +60,8 @@ function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry) {
   function eligible(node: Entry): boolean {
     if (!node) return false
     const name = node.name
-    if (typeof name !== 'string' || !name.trim() || statusName.test(name) || /^(DIRECT|REJECT|COMPATIBLE|PASS|GLOBAL)$/i.test(name)) return false
+    if (typeof name !== 'string' || !name.trim() || /^(DIRECT|REJECT|COMPATIBLE|PASS|GLOBAL)$/i.test(name)) return false
+    if (!plan.includeNotices && !selected.has(name) && statusName.test(name)) return false
     if (node['dialer-proxy'] || !protocols.has(String(node.type))) return false
     const host = String(node.server || '').toLowerCase().replace(/^\[|\]$|\.$/g, '')
     if (!host || endpoints.has(host) || privateHost.test(host) || /[\s/@#%]/.test(host)) return false
@@ -215,7 +220,7 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
       ...(relaySources.length ? { use: relaySources } : {}),
       'empty-fallback': 'REJECT',
       'exclude-type': 'Direct|Reject|RejectDrop|Compatible|Pass|PassRule|Dns|Rematch|Tailscale|ZeroTier|EasyTier',
-      'exclude-filter': '(?i)(' + excluded + ')|^(DIRECT|REJECT|COMPATIBLE|PASS|GLOBAL)$',
+      'exclude-filter': '(?i)' + (nodes.some(name => new RegExp(excluded, 'i').test(name)) ? '' : '(' + excluded + ')|') + '^(DIRECT|REJECT|COMPATIBLE|PASS|GLOBAL)$',
     }
     const check = {
       url: 'https://www.gstatic.com/generate_204',
@@ -347,7 +352,7 @@ export function vergeScript(plan: Plan): string {
     '// 使用规则模式。配置含代理凭据，请妥善保管。',
     'const pcsPlan = ' + data + ';',
     '',
-    'const pickRelays = ' + selectRelays.toString() + ';',
+    'const pickRelays = (plan, proxies, providers) => (' + selectRelays.toString() + ')(plan, proxies, providers, ' + JSON.stringify(subscriptionNoticePattern) + ');',
     '',
     'const configure = ' + applyPlan.toString() + ';',
     '',

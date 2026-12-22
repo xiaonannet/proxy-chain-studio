@@ -235,6 +235,19 @@ describe('Mihomo and Clash Verge', () => {
     expect(mihomoCandidates(plan, source)).toEqual({ nodes: [], providers: [] })
   })
 
+  it('keeps traffic multiplier remarks in both generated outputs and provider filters', () => {
+    const name = 'Singapore 流量倍率:1.0'
+    const config = { proxies: [{ ...node, name }, { ...node, name: '剩余流量' }], rules: ['MATCH,DIRECT'] }
+    const output = parse(mihomoYaml(plan, stringify(config)))
+    const run = new Function(vergeScript(plan) + '\nreturn main')()
+    expect(run(structuredClone(config))).toEqual(output)
+    expect(mihomoCandidates(plan, config).nodes).toEqual([name])
+    const group = output['proxy-groups'].find((item: {name: string}) => item.name === 'PCS · 手动选择')
+    const filter = new RegExp(group['exclude-filter'].replace('(?i)', ''), 'i')
+    expect(filter.test(name)).toBe(false)
+    expect(filter.test('剩余流量')).toBe(true)
+  })
+
   it('preserves existing rule providers and fake-IP filters across repeated generation', () => {
     const generated = mihomoYaml(plan, stringify(original))
     const output = parse(generated)

@@ -142,8 +142,8 @@ function time(timestamp: number) {
       </div>
     </template>
     <div v-if="readError" role="alert" class="read-error">
-      <span>{{ readError }}</span>
-      <button type="button" class="link" @click="choose(method)">{{ hasSource ? '保留原配置' : '取消导入' }}</button>
+      <span>{{ readError }}<small v-if="imported.length" class="retained">本次导入未生效，已保留上次成功导入的数据。</small></span>
+      <button type="button" class="link" @click="choose(method)">{{ imported.length ? '继续使用原数据' : '取消导入' }}</button>
     </div>
     <div v-for="item in imported" :key="item.key" class="source-summary" :class="{ invalid: item.error }" aria-live="polite">
       <CircleAlert v-if="item.error"/><FileCheck2 v-else/>
@@ -224,6 +224,7 @@ function time(timestamp: number) {
 .source-summary.invalid, .read-error { background: var(--peach); color: var(--action) }
 .read-error { justify-content: space-between }
 .read-error button { white-space: nowrap; text-decoration: underline }
+.retained { display: block; margin-top: 4px; color: var(--secondary) }
 .short-name { display: none }
 .file-details b small { font-size: 12px; font-weight: 450; color: var(--muted) }
 .file-actions svg { width: 14px; height: 14px }

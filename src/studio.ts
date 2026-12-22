@@ -232,7 +232,7 @@ export const candidates = computed(() => {
     return mihomoCandidates({
       exit: { server: exit.value.server },
       extraExits: active.value.additional.map(item => ({ server: item.node.server })),
-      relayNames: [], providerNames: [],
+      relayNames: [], providerNames: [], includeNotices: true,
     }, parsedYaml.value || {})
   } catch {
     return { nodes: [] as string[], providers: [] as string[] }

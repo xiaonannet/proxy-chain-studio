@@ -1,4 +1,5 @@
 import { stringify } from 'yaml'
+import { isSubscriptionNotice } from './mihomo'
 import { exitNode, parseProxyUrl } from './inputs'
 
 type Options = Record<string, unknown>
@@ -185,21 +186,23 @@ function parseLink(line: string): ProxyEntry {
   return { type, name, ...address, udp: true, ...opts }
 }
 
-export function parseNodeList(text: string) {
+export function parseNodeList(text: string, includeNotices = false) {
   const lines = text.split(/\r\n?|\n/).map(line => line.trim()).filter(line => line && !/^[#;]/.test(line))
   // Complete profiles may have standalone URLs inside scripts or multiline YAML.
   if (lines.some(line => /^(?:\[|\{|[\w-]+:(?!\/\/))/.test(line))) return
   if (!lines.some(line => /^[a-z][\w+.-]*:\/\//i.test(line))) return
   const proxies: ProxyEntry[] = []
   const names = new Set<string>()
+  const ordinaryNames: string[] = []
   const counts = new Map<string, number>()
   let notices = 0
   for (const line of lines) {
     try {
       const proxy = parseLink(line)
-      if (/剩余|剩餘|流量|到期|过期|過期|套餐|重置|有效期|官网|官網|traffic remaining|reset in|expires?\b/i.test(proxy.name)) {
+      const notice = isSubscriptionNotice(proxy.name)
+      if (notice) {
         notices++
-        continue
+        if (!includeNotices) continue
       }
       const base = proxy.name || proxy.type.toUpperCase() + ' ' + (proxies.length + 1)
       let count = counts.get(base) || 1
@@ -210,6 +213,7 @@ export function parseNodeList(text: string) {
       }
       counts.set(base, count)
       names.add(proxy.name)
+      if (!notice) ordinaryNames.push(proxy.name)
       proxies.push(proxy)
     } catch {
       // URL and JSON parser errors may include credentials. Report only the count.
@@ -218,8 +222,8 @@ export function parseNodeList(text: string) {
   if (!proxies.length) throw new Error('没有可导入的节点链接，请改用服务商提供的 Clash YAML 订阅。')
   const yaml = stringify({
     proxies,
-    'proxy-groups': [{ name: groupName, type: 'select', proxies: [...names] }],
+    'proxy-groups': [{ name: groupName, type: 'select', proxies: ordinaryNames.length ? ordinaryNames : ['REJECT'] }],
     rules: ['MATCH,' + groupName],
   }, { lineWidth: 0 })
-  return { yaml, names: [...names], skipped: lines.length - proxies.length - notices, notices }
+  return { yaml, names: [...names], skipped: lines.length - proxies.length - (includeNotices ? 0 : notices), notices: includeNotices ? 0 : notices }
 }

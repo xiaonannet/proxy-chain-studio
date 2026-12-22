@@ -11,6 +11,13 @@ const vmess = {
 }
 
 describe('plain provider node lists', () => {
+  it('retains traffic multiplier remarks but discards quota notices', () => {
+    const base = 'trojan://fixture@192.0.2.11:443#'
+    const result = parseNodeList(['香港 流量倍率:1.0', '剩余流量:10GB', '流量:10GB']
+      .map(name => base + encodeURIComponent(name)).join('\n'))!
+    expect(result.names).toEqual(['香港 流量倍率:1.0'])
+    expect(result.notices).toBe(2)
+  })
   it('accepts duplicate SNI aliases and unused multi on TCP without weakening gRPC validation', () => {
     const key = Buffer.alloc(32, 4).toString('base64url')
     const base = 'vless://' + id + '@' + address + '?mode=multi&security=reality&encryption=none&type=tcp' +
