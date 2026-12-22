@@ -1,5 +1,14 @@
 # 更新记录
 
+## [0.3.2] - 2026-12-22
+
+### 改进
+
+- 分流规则默认启用 `ip.net.coffee`，支持为验证网站指定任意落地，也可以关闭验证规则。
+- 生成与导出页面提供 Net.Coffee 访问入口及对应落地，方便导入配置后核对公网 IP 和各网站的分流结果。
+- 测试中心统一使用 Net.Coffee 同域名的 IP 查询接口，显示实际出口、请求耗时，以及与预期 IP 的比对结果。
+- IP 查询仅在用户主动操作时发起，预期 IP 在浏览器本地比对。
+
 ## [0.3.1] - 2026-12-22
 
 ### 改进
@@ -56,6 +65,7 @@
 
 小火箭需要在设备上绑定中转组。固定落地节点后，实际公网 IP 仍取决于服务商。
 
+[0.3.2]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.2
 [0.3.1]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.0
 [0.2.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.2.0
