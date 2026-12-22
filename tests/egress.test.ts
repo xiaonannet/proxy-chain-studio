@@ -35,17 +35,15 @@ function pendingFetch() {
 }
 
 describe('public egress query', () => {
-  it.each([
-    [false, 'https://api64.ipify.org/?format=json'],
-    [true, 'https://api.ipify.org/?format=json'],
-  ] as const)('only queries the fixed endpoint, without credentials, cache or referrer (secondary=%s)', async (secondary, url) => {
+  it('only queries Net.Coffee without credentials, cache or referrer', async () => {
+    const url = 'https://ip.net.coffee/cdn-cgi/trace'
     vi.useFakeTimers()
     const fetch = vi.fn(async () => {
       vi.advanceTimersByTime(125)
-      return Response.json({ ip: '2001:db8:0::5' })
+      return new Response('fl=example\nip=2001:db8:0::5\ncolo=SIN\n')
     })
     vi.stubGlobal('fetch', fetch)
-    const result = await checkEgress(new AbortController().signal, secondary)
+    const result = await checkEgress(new AbortController().signal)
     expect(fetch).toHaveBeenCalledExactlyOnceWith(url, {
       cache: 'no-store', credentials: 'omit', mode: 'cors', referrerPolicy: 'no-referrer',
       redirect: 'error', signal: expect.any(AbortSignal),
@@ -55,12 +53,13 @@ describe('public egress query', () => {
   })
 
   it('reports a normalized IPv4 response', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ip: '192.0.2.100' })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('ip=192.0.2.100\n')))
     await expect(checkEgress(new AbortController().signal)).resolves.toMatchObject({ ip: '192.0.2.100' })
   })
 
   it.each([
-    () => Response.json({ ip: 'secret.invalid' }),
+    () => new Response('ip=secret.invalid'),
+    () => new Response('ip=192.0.2.1\nip=192.0.2.2'),
     () => new Response('secret diagnostic'),
     () => Response.json({ ip: 12 }),
     () => new Response('secret diagnostic', { status: 503 }),

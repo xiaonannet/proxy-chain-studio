@@ -5,7 +5,7 @@ import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
 import ServiceIcon from './ServiceIcon.vue'
 import ServicePicker from './ServicePicker.vue'
-import { active, egressAssignments, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
+import { active, egressAssignment, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
 
 const showDomains = ref(false)
 const lan = ref<HTMLDetailsElement>()
@@ -86,14 +86,13 @@ watchPostEffect(() => {
         <span>使用固定出口核对 IP <small>默认启用。导入配置后访问检测网站，核对绑定的落地公网 IP。</small></span>
       </label>
       <template v-if="active.testEgress">
-        <label v-for="(item, i) in egressAssignments" :key="item.host" class="probe-assignment">
-          <span>{{ item.host }}<small>自动检测 {{ item.api }}</small></span>
-          <select :aria-label="item.host + ' 使用的落地'" :value="item.exit" :disabled="exits.length === 1"
-            @change="i === 0 ? active.testPrimary = Number(($event.target as HTMLSelectElement).value) : active.testExit = Number(($event.target as HTMLSelectElement).value)">
+        <label class="probe-assignment">
+          <span>{{ egressAssignment.host }}<small>查看公网 IP 与网站分流结果</small></span>
+          <select aria-label="ip.net.coffee 使用的落地" v-model.number="active.testExit" :disabled="exits.length === 1">
             <option v-for="(_, j) in exits" :key="j" :value="j+1">{{ exitLabel(j+1) }}</option>
           </select>
         </label>
-        <p class="hint">可让两个网站使用相同或不同落地。修改后需要重新生成并启用配置。</p>
+        <p class="hint">修改验证网站使用的落地后，请重新生成并启用配置。</p>
       </template>
     </section>
     <div class="advanced">

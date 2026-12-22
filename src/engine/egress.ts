@@ -1,9 +1,6 @@
-export const egressHost = 'api64.ipify.org'
-export const secondaryEgressHost = 'api.ipify.org'
-export const egressSites = [
-  { host: 'ip-api.com', url: 'https://ip-api.com/', api: egressHost },
-  { host: 'ip.net.coffee', url: 'https://ip.net.coffee/', api: secondaryEgressHost },
-] as const
+export const egressHost = 'ip.net.coffee'
+export const egressUrl = 'https://' + egressHost + '/'
+export const egressTraceUrl = egressUrl + 'cdn-cgi/trace'
 
 export interface EgressResult {
   ip: string
@@ -28,16 +25,16 @@ export function normalizeIp(value: string): string | undefined {
   }
 }
 
-export async function checkEgress(signal: AbortSignal, secondary = false): Promise<EgressResult> {
+export async function checkEgress(signal: AbortSignal): Promise<EgressResult> {
   if (signal.aborted) throw new Error('检测已取消。')
   const controller = new AbortController()
   const cancel = () => controller.abort()
   signal.addEventListener('abort', cancel, { once: true })
   const timer = setTimeout(cancel, 15000)
   const started = performance.now()
-  let message = '无法连接 ipify，请检查网络、代理规则或浏览器拦截设置。'
+  let message = '无法连接 Net.Coffee，请检查网络、代理规则或浏览器拦截设置。'
   try {
-    const response = await fetch('https://' + (secondary ? secondaryEgressHost : egressHost) + '/?format=json', {
+    const response = await fetch(egressTraceUrl, {
       signal: controller.signal,
       credentials: 'omit',
       cache: 'no-store',
@@ -46,14 +43,12 @@ export async function checkEgress(signal: AbortSignal, secondary = false): Promi
       mode: 'cors',
     })
     if (!response.ok) {
-      message = 'ipify 暂时无法提供服务，请稍后再试。'
+      message = 'Net.Coffee 暂时无法提供服务，请稍后再试。'
       throw new Error(message)
     }
     message = '检测服务返回的 IP 无效，请稍后再试。'
-    const data: unknown = await response.json()
-    const ip = data && typeof data === 'object' && 'ip' in data && typeof data.ip === 'string'
-      ? normalizeIp(data.ip)
-      : undefined
+    const fields = (await response.text()).split(/\r?\n/).filter(line => line.startsWith('ip='))
+    const ip = fields.length === 1 ? normalizeIp(fields[0].slice(3)) : undefined
     if (!ip || controller.signal.aborted) throw new Error(message)
     return { ip, checkedAt: Date.now(), elapsedMs: Math.round(performance.now() - started) }
   } catch {

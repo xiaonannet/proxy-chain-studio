@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { egressHost, secondaryEgressHost } from '../src/engine/egress'
+import { egressHost } from '../src/engine/egress'
 import { resolveRoute, validatePlan } from '../src/engine/inputs'
 import { stepErrors } from '../src/progress'
 import { active, addExit, blankWorkspace, current, generate, newWorkspace, plan, removeExit, workspaces } from '../src/studio'
@@ -62,7 +62,6 @@ describe('multi-exit workspaces', () => {
     w.additional[1].node.server = '203.0.113.30'
     w.serviceTargets.Claude = 3
     w.testEgress = true
-    w.testPrimary = 3
     w.testExit = 3
     w.additional[0].domains = 'custom.example'
     expect(removeExit(2)).toBe(false)
@@ -70,32 +69,25 @@ describe('multi-exit workspaces', () => {
     expect(removeExit(2)).toBe(true)
     expect(resolveRoute('claude.ai', plan.value)).toBe(2)
     expect(resolveRoute(egressHost, plan.value)).toBe(2)
-    expect(resolveRoute('ip-api.com', plan.value)).toBe(2)
-    expect(resolveRoute(secondaryEgressHost, plan.value)).toBe(2)
-    expect(resolveRoute('ip.net.coffee', plan.value)).toBe(2)
     expect(plan.value.extraExits?.[0].server).toBe('203.0.113.30')
     current.value = 1
     expect(plan.value.extraExits?.[0].server).toBe('203.0.113.20')
-    expect(resolveRoute(secondaryEgressHost, plan.value)).toBe(2)
     expect(resolveRoute(egressHost, plan.value)).toBe(1)
   })
 
-  it('maps both websites and their automated probes independently across all available exits', () => {
+  it('maps the single verification site to any selected exit', () => {
     current.value = 0
-    expect(resolveRoute('ip-api.com', plan.value)).toBe(1)
-    expect(resolveRoute('ip.net.coffee', plan.value)).toBe(1)
+    expect(resolveRoute(egressHost, plan.value)).toBe(1)
     current.value = 1
     addExit()
     active.value.additional[1].node.server = '203.0.113.30'
-    active.value.testPrimary = 3
-    active.value.testExit = 1
-    expect(resolveRoute('demo.ip-api.com', plan.value)).toBe(3)
+    active.value.testExit = 3
     expect(resolveRoute(egressHost, plan.value)).toBe(3)
-    expect(resolveRoute('ip.net.coffee', plan.value)).toBe(1)
-    expect(resolveRoute(secondaryEgressHost, plan.value)).toBe(1)
     expect(resolveRoute('api.anthropic.com', plan.value)).toBe(2)
-    active.value.testEgress = false
     expect(resolveRoute('ip-api.com', plan.value)).toBe('original')
-    expect(resolveRoute('ip.net.coffee', plan.value)).toBe('original')
+    active.value.testExit = 1
+    expect(resolveRoute(egressHost, plan.value)).toBe(1)
+    active.value.testEgress = false
+    expect(resolveRoute(egressHost, plan.value)).toBe('original')
   })
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Check, ChevronDown, Copy, Download, FileCode2, KeyRound, Link2, QrCode, Share, TriangleAlert } from 'lucide-vue-next'
-import { active, clients, egressAssignments, exitLabel, generate, type Output } from '../studio'
+import { active, clients, egressAssignment, exitLabel, generate, type Output } from '../studio'
 import { missingStep, steps } from '../progress'
 import { readTransfer } from '../engine/transfer'
 import { validatePlan } from '../engine/inputs'
@@ -190,10 +190,10 @@ async function useFile(action: 'copy' | 'download' | 'share') {
           <p v-else class="hint">启用后可在测试中心核对整链延迟与浏览器出口。</p>
           <div v-if="inline && active.testEgress" class="instructions">
             <b>启用配置后验证出口</b>
-            <p class="hint">打开下列网站，核对本次访问所用的公网 IP 与绑定落地的预期出口是否一致。</p>
-            <div v-for="item in egressAssignments" :key="item.host" class="line wrap probe-link">
-              <a class="link" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.host }} <Link2/></a>
-              <small>{{ exitLabel(item.exit) }}</small>
+            <p class="hint">打开网站核对当前公网 IP，并查看不同网站的分流结果。</p>
+            <div class="line wrap probe-link">
+              <a class="link" :href="egressAssignment.url" target="_blank" rel="noopener noreferrer">{{ egressAssignment.host }} <Link2/></a>
+              <small>{{ exitLabel(egressAssignment.exit) }}</small>
             </div>
           </div>
         </template>
