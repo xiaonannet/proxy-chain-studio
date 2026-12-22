@@ -5,7 +5,7 @@ import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
 import ServiceIcon from './ServiceIcon.vue'
 import ServicePicker from './ServicePicker.vue'
-import { active, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
+import { active, egressAssignments, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
 
 const showDomains = ref(false)
 const lan = ref<HTMLDetailsElement>()
@@ -80,15 +80,22 @@ watchPostEffect(() => {
         <span v-for="domain in protectedDomains" :key="domain">{{ domain }}</span>
       </div>
     </div>
-    <label class="test-route">
-      <input type="checkbox" v-model="active.testEgress">
-      <span>使用固定出口核对 IP <small>{{ exits.length > 1 ? '通过两个独立的检测域名分别核对落地 1 和落地 ' + active.testExit + '。' : '将 api64.ipify.org 加入保护域名，导入配置后可在测试中心核对。' }}</small></span>
-    </label>
-    <label v-if="active.testEgress && exits.length > 2">与落地 1 一起核对的出口
-      <select v-model.number="active.testExit">
-        <option v-for="(_, i) in active.additional" :key="i" :value="i+2">{{ exitLabel(i+2) }}</option>
-      </select>
-    </label>
+    <section class="assignments" aria-label="出口 IP 验证规则">
+      <label class="test-route">
+        <input type="checkbox" v-model="active.testEgress">
+        <span>使用固定出口核对 IP <small>默认启用。导入配置后访问检测网站，核对绑定的落地公网 IP。</small></span>
+      </label>
+      <template v-if="active.testEgress">
+        <label v-for="(item, i) in egressAssignments" :key="item.host" class="probe-assignment">
+          <span>{{ item.host }}<small>自动检测 {{ item.api }}</small></span>
+          <select :aria-label="item.host + ' 使用的落地'" :value="item.exit" :disabled="exits.length === 1"
+            @change="i === 0 ? active.testPrimary = Number(($event.target as HTMLSelectElement).value) : active.testExit = Number(($event.target as HTMLSelectElement).value)">
+            <option v-for="(_, j) in exits" :key="j" :value="j+1">{{ exitLabel(j+1) }}</option>
+          </select>
+        </label>
+        <p class="hint">可让两个网站使用相同或不同落地。修改后需要重新生成并启用配置。</p>
+      </template>
+    </section>
     <div class="advanced">
       <details ref="lan">
         <summary>
@@ -142,6 +149,9 @@ watchPostEffect(() => {
 <style scoped>
 .routing { container-type: inline-size; min-width: 0 }
 .assignments { display: grid; gap: 10px; padding: 15px; background: var(--soft); border-radius: 12px }
+.probe-assignment { display: grid; grid-template-columns: 1fr minmax(0, 55%); align-items: center; gap: 8px }
+.probe-assignment small { display: block; font-size: 11px; font-weight: 400; overflow-wrap: anywhere }
+.probe-assignment select { height: 36px; font-size: 13px }
 .assignment { display: grid; grid-template-columns: auto 1fr minmax(0, 55%); align-items: center }
 .assignment select { height: 36px; font-size: 13px; text-overflow: ellipsis }
 .custom-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; overflow-wrap: anywhere }
@@ -165,6 +175,7 @@ details[open] summary svg:last-child, .up { transform: rotate(180deg) }
 details .stack { padding: 0 0 12px; gap: 10px }
 [aria-invalid="true"] { border-color: var(--accent) }
 @container (max-width: 480px) {
+  .probe-assignment { grid-template-columns: 1fr }
   .assignments { padding: 12px }
   .assignment { grid-template-columns: auto 1fr }
   .assignment select { grid-column: span 2 }

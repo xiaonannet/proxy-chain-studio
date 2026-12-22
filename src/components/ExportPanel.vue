@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Check, ChevronDown, Copy, Download, FileCode2, KeyRound, Link2, QrCode, Share, TriangleAlert } from 'lucide-vue-next'
-import { clients, generate, type Output } from '../studio'
+import { active, clients, egressAssignments, exitLabel, generate, type Output } from '../studio'
 import { missingStep, steps } from '../progress'
 import { readTransfer } from '../engine/transfer'
 import { validatePlan } from '../engine/inputs'
@@ -188,6 +188,14 @@ async function useFile(action: 'copy' | 'download' | 'share') {
           </div>
           <p v-if="output.client === 'shadowrocket'" class="hint">连接后用小火箭检查连通性，在测试中心核对出口 IP。</p>
           <p v-else class="hint">启用后可在测试中心核对整链延迟与浏览器出口。</p>
+          <div v-if="inline && active.testEgress" class="instructions">
+            <b>启用配置后验证出口</b>
+            <p class="hint">打开下列网站，核对本次访问所用的公网 IP 与绑定落地的预期出口是否一致。</p>
+            <div v-for="item in egressAssignments" :key="item.host" class="line wrap probe-link">
+              <a class="link" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.host }} <Link2/></a>
+              <small>{{ exitLabel(item.exit) }}</small>
+            </div>
+          </div>
         </template>
         <TransferCode v-else :key="page" :output="output" :native="page === 'native'"/>
       </template>
@@ -212,6 +220,7 @@ async function useFile(action: 'copy' | 'download' | 'share') {
 .instructions { padding: 16px; background: var(--soft); border-radius: 10px }
 .instructions ol { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: var(--secondary) }
 .instructions li + li { margin-top: 6px }
+.probe-link { margin-top: 9px }
 @container (max-width: 420px) {
   .mode-tabs svg { display: none }
   .mode-tabs button { font-size: 12px; padding-inline: 2px }

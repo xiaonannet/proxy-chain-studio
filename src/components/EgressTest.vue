@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowRight, Eye, EyeOff, Globe, RefreshCw, ShieldCheck } from 'lucide-vue-next'
-import { checkEgress, egressHost, secondaryEgressHost, normalizeIp, type EgressResult } from '../engine/egress'
-import { active, exits, rocket } from '../studio'
+import { checkEgress, normalizeIp, type EgressResult } from '../engine/egress'
+import { active, egressAssignments, exitLabel, exits, rocket } from '../studio'
 
 defineEmits<{ prepare: [] }>()
 
@@ -10,8 +10,9 @@ const expected = ref('')
 const revealExpected = ref(false)
 const revealResult = ref(false)
 const expectedIp = computed(() => normalizeIp(expected.value))
-const selected = ref(1)
-const landingIp = computed(() => rocket.value ? undefined : normalizeIp(exits.value[selected.value - 1].server))
+const selected = ref(0)
+const assignment = computed(() => egressAssignments.value[selected.value])
+const landingIp = computed(() => rocket.value ? undefined : normalizeIp(exits.value[assignment.value.exit - 1]?.server ?? ''))
 const invalid = computed(() => !!expected.value.trim() && !expectedIp.value)
 const result = ref<EgressResult>()
 const error = ref('')
@@ -28,7 +29,7 @@ function reset() {
 }
 
 onBeforeUnmount(reset)
-watch([active, selected, () => active.value.testEgress], () => {
+watch([active, selected, () => active.value.testEgress, () => assignment.value.exit], () => {
   reset()
   expected.value = ''
 })
@@ -41,7 +42,7 @@ async function run() {
   request = controller
   pending.value = true
   try {
-    const response = await checkEgress(controller.signal, selected.value !== 1)
+    const response = await checkEgress(controller.signal, selected.value === 1)
     if (!controller.signal.aborted) result.value = response
   } catch (err) {
     if (!controller.signal.aborted) error.value = (err as Error).message
@@ -63,9 +64,14 @@ async function run() {
       </button>
     </div>
     <p v-else>请先把包含检测规则的配置导入客户端，启用规则模式，并让浏览器使用该代理。</p>
-    <div v-if="active.testEgress && exits.length > 1" class="mode-tabs" role="group" aria-label="待核对落地">
-      <button v-for="n in [1, active.testExit]" :key="n" :aria-pressed="selected === n"
-        @click="selected = n">落地 {{ n }}</button>
+    <div v-if="active.testEgress" class="probe-links">
+      <div v-for="(item, i) in egressAssignments" :key="item.host" class="probe-row">
+        <button class="btn" :aria-pressed="selected === i" @click="selected = i">
+          {{ item.host }} · 落地 {{ item.exit }}
+        </button>
+        <a class="link" :href="item.url" target="_blank" rel="noopener noreferrer">打开网站 <ArrowRight/></a>
+      </div>
+      <small>当前核对 {{ exitLabel(assignment.exit) }}。其他网站分流测试可能显示不同 IP。</small>
     </div>
     <div class="expected">
       <div class="line wrap">
@@ -89,7 +95,7 @@ async function run() {
     </div>
     <div class="stack action">
       <div class="privacy-line"><ShieldCheck/>预期 IP 仅在本地比对。检测请求不含订阅链接、代理账号或密码。</div>
-      <p>点击检测后，浏览器访问 {{ selected === 1 ? egressHost : secondaryEgressHost }}。该服务可见本次请求的公网 IP。</p>
+      <p>点击检测后，浏览器访问 {{ assignment.api }}，与所选网站绑定同一个出口。该服务可见本次请求的公网 IP。</p>
       <button v-if="pending" type="button" class="btn" @click="reset">取消检测</button>
       <button v-else type="button" class="btn primary" :disabled="invalid" @click="run">
         <RefreshCw v-if="result || error" /><Globe v-else />
@@ -135,4 +141,8 @@ async function run() {
 .reveal { min-height: 34px }
 .address-value { display: block; font-size: 20px; margin: 4px 0; color: var(--ink); user-select: all }
 .match { color: var(--teal) }
+.probe-links { display: grid; gap: 8px }
+.probe-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.probe-row .btn { flex: 1; font-size: 13px; white-space: normal }
+.probe-row .btn[aria-pressed=true] { border-color: var(--accent); color: var(--action); background: var(--peach) }
 </style>

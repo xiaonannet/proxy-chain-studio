@@ -1,5 +1,9 @@
 export const egressHost = 'api64.ipify.org'
 export const secondaryEgressHost = 'api.ipify.org'
+export const egressSites = [
+  { host: 'ip-api.com', url: 'https://ip-api.com/', api: egressHost },
+  { host: 'ip.net.coffee', url: 'https://ip.net.coffee/', api: secondaryEgressHost },
+] as const
 
 export interface EgressResult {
   ip: string
