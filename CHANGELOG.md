@@ -1,5 +1,20 @@
 # 更新记录
 
+## [0.3.1] - 2026-12-22
+
+### 改进
+
+- 小火箭导出页支持逐个预选已绑定中转的落地，自动写入默认出口选择。初次使用时按实际节点备注提供操作指引，未确认的落地默认保持阻断。
+- 加密扫码传输保留落地选择，接收页提醒核对目标设备上的中转绑定。返回修改方案后重新生成，预选状态会重置。
+- 中转选择支持展开疑似订阅提示，允许用户主动勾选符合节点有效性检查的候选项。
+
+### 修复
+
+- 修复 YAML、节点链接及 Clash Verge 扩展脚本将包含「流量倍率」的正常节点误判为订阅提示的问题。
+- 导入失败时明确提示已保留上次成功导入的数据，支持继续使用原数据。
+
+小火箭需在设备上设置「代理通过」。真机导入与断链行为仍待验证。
+
 ## [0.3.0] - 2026-12-17
 
 ### 新增
@@ -41,6 +56,7 @@
 
 小火箭需要在设备上绑定中转组。固定落地节点后，实际公网 IP 仍取决于服务商。
 
+[0.3.1]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.0
 [0.2.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.2.0
 [0.1.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.1.0
