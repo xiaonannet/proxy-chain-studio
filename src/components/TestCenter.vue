@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { Activity, ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, Globe2, ListChecks,
   Route, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
 import { resolveRoute } from '../engine/inputs'
-import { egressHost, secondaryEgressHost } from '../engine/egress'
+import { egressHost } from '../engine/egress'
 import { active, client, clients, exits, generate, modes, original, panel, plan, rocket } from '../studio'
 import { exportStep, missingStep, relayMissing, selectedRelays, sourceInfo, stepErrors, steps } from '../progress'
 import Modal from './Modal.vue'
@@ -102,7 +102,7 @@ function prepare() {
     </template>
     <template v-else-if="tab === 1">
       <label>测试目标<input v-model="target" placeholder="域名、网址或 IP 地址" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-      <div class="chips"><button v-for="s in ['api.openai.com','api.anthropic.com','gemini.google.com','www.google.com','www.youtube.com','192.168.1.1','example.org',egressHost,...(exits.length > 1 ? [secondaryEgressHost] : [])]" :key="s" @click="target = s">{{ s }}</button></div>
+      <div class="chips"><button v-for="s in ['api.openai.com','api.anthropic.com','gemini.google.com','www.google.com','www.youtube.com','192.168.1.1','example.org',egressHost]" :key="s" @click="target = s">{{ s }}</button></div>
       <div class="mode-tabs"><button v-for="s in (['TCP', 'UDP'] as const)" :key="s" :aria-pressed="transport===s" @click="transport = s">{{ s }}</button></div>
       <div class="note">
         <div class="path" aria-live="polite"><b>{{ transport }}</b><template v-for="(part,i) in simulated.paths" :key="i"><ArrowRight/><b>{{ part }}</b></template></div>

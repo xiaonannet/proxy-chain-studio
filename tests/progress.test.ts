@@ -110,18 +110,19 @@ describe('guided configuration', () => {
     expect(checkSource('shadowrocket', 'proxies: []').error).toBeTruthy()
   })
 
-  it('includes the IP probe only on request and limits it to the selected workspace', () => {
+  it('enables the probe site by default and allows disabling them per workspace', () => {
     newWorkspace('sample')
     for (const target of ['verge', 'mihomo', 'shadowrocket'] as const) {
       active.value.client = target
-      expect(generate().text).not.toContain('api64.ipify.org')
       active.value.testEgress = true
-      expect(generate().text).toContain('api64.ipify.org')
-      expect(routeSummary.value?.aiDomains).toContain('api64.ipify.org')
+      expect(generate().text).not.toContain('ip-api.com')
+      expect(generate().text).toContain('ip.net.coffee')
+      expect(routeSummary.value?.aiDomains).toContain('ip.net.coffee')
       active.value.testEgress = false
+      expect(generate().text).not.toContain('ip.net.coffee')
     }
-    active.value.testEgress = true
+    active.value.testEgress = false
     current.value = 0
-    expect(active.value.testEgress).toBe(false)
+    expect(active.value.testEgress).toBe(true)
   })
 })

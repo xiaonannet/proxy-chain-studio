@@ -1,7 +1,7 @@
 import { computed, reactive, ref, toRaw } from 'vue'
 import { services } from './servicePresets'
 import { validatePlan } from './engine/inputs'
-import { egressHost, secondaryEgressHost } from './engine/egress'
+import { egressHost, egressUrl } from './engine/egress'
 import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
 import type { Client, Plan } from './engine/model'
 import { shadowrocketConf } from './engine/shadowrocket'
@@ -33,11 +33,11 @@ export function blankWorkspace(name: string) {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
     additional: [] as { node: Plan['exit']; rocketName: string; domains: string }[],
     serviceTargets: {} as Record<string, number>,
-    testExit: 2,
+    testExit: 1,
     // Import metadata stays outside Plan. Neither scripts nor transfer codes serialize it.
     sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
     rocketCandidates: [] as string[],
-    step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: false,
+    step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: true,
     selected: ['OpenAI', 'Claude', 'Gemini'],
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
     plan: {
@@ -63,6 +63,9 @@ export const exits = computed(() => {
   if (rocket.value) return [newExit(w.rocketExit), ...w.additional.map(item => newExit(item.rocketName))]
   return [w.plan.exit, ...w.additional.map(item => item.node)]
 })
+export const egressAssignment = computed(() => ({
+  host: egressHost, url: egressUrl, exit: Math.min(exits.value.length, active.value.testExit),
+}))
 export function exitLabel(index: number) {
   const node = exits.value[index - 1]
   const name = node?.name.trim()
@@ -92,7 +95,7 @@ export function removeExit(index: number) {
     if (number === index) delete w.serviceTargets[name]
     if (number > index) w.serviceTargets[name]--
   }
-  if (w.testExit === index) w.testExit = 2
+  if (w.testExit === index) w.testExit = 1
   else if (w.testExit > index) w.testExit--
   return true
 }
@@ -114,8 +117,7 @@ export const plan = computed<Plan>(() => {
   bind(splitList(w.customDomains), 1)
   w.additional.forEach((item, i) => bind(splitList(item.domains), i + 2))
   if (w.testEgress) {
-    bind([egressHost], 1)
-    if (w.additional.length) bind([secondaryEgressHost], w.testExit)
+    bind([egressHost], egressAssignment.value.exit)
   }
   const [primary, ...extraExits] = exits.value
   const shared = {
