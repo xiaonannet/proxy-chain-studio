@@ -141,6 +141,29 @@ describe('importing subscription results into a workspace', () => {
     expect(active.value.conf).toBe(profile)
   })
 
+  it('imports multiplier remarks and allows intentional selection of suspicious remarks', () => {
+    active.value.client = 'shadowrocket'
+    applyImport(yaml, url)
+    const profile = [
+      'proxies:',
+      '  - {name: "香港 流量倍率:1.0", type: trojan, server: relay.example, port: 443}',
+      '  - {name: "东京 流量倍率:0.5", type: anytls, server: relay2.example, port: 443}',
+      '  - {name: "剩余: 10 GB", type: trojan, server: relay.example, port: 443}',
+      '  - {name: "流量: 10 GB", type: trojan, server: relay.example, port: 443}',
+    ].join('\n')
+    applyImport(profile, '', 'fixture.yaml')
+    expect(candidates.value.nodes).toHaveLength(4)
+    expect(active.value.sources.names).toMatchObject({ fileName: 'fixture.yaml', skipped: 0 })
+    expect(() => applyImport('proxies: []')).toThrow(/中转备注/)
+    expect(candidates.value.nodes).toHaveLength(4)
+    active.value.client = 'mihomo'
+    applyImport(profile)
+    expect(candidates.value.nodes).toHaveLength(4)
+    active.value.plan.exit.server = '203.0.113.1'
+    active.value.plan.relayNames = ['剩余: 10 GB']
+    expect(generate().warning).toBe('')
+  })
+
   it('imports a wrapped node list as a real selectable group and isolates workspaces', () => {
     active.value.client = 'mihomo'
     active.value.plan.exit.server = '203.0.113.1'

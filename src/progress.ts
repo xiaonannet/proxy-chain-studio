@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import type { Client } from './engine/model'
 import { routes, validateExits, validateRelays, validateRouting } from './engine/inputs'
-import { parseConfig } from './engine/mihomo'
+import { mihomoCandidates, parseConfig } from './engine/mihomo'
 import { parseSections, checkNodeName, shadowrocketConf } from './engine/shadowrocket'
 import { active, candidates, client, original, plan, rocket } from './studio'
 
@@ -40,7 +40,10 @@ export const selectedRelays = computed(() => {
   const { relayNames, providerNames } = plan.value
   if (rocket.value || !original.value.trim()) return { nodes: relayNames, providers: providerNames }
   const all = candidates.value
-  if (!relayNames.length && !providerNames.length) return all
+  if (!relayNames.length && !providerNames.length) {
+    try { return mihomoCandidates(plan.value, original.value) }
+    catch { return { nodes: [], providers: [] } }
+  }
   return {
     nodes: all.nodes.filter(name => relayNames.includes(name)),
     providers: all.providers.filter(name => providerNames.includes(name)),

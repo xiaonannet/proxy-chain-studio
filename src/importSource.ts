@@ -12,7 +12,7 @@ type ImportData =
 // Resolve and validate the whole response before touching a working configuration.
 export function prepareImport(target: Client, decoded: string) {
   const config = target === 'shadowrocket' && /^\s*\[(?:general|rule|proxy|proxy group|host)\]/im.test(decoded)
-  const list = config ? undefined : parseNodeList(decoded)
+  const list = config ? undefined : parseNodeList(decoded, true)
   const text = list?.yaml ?? decoded
   const summary = checkSource(config ? 'shadowrocket' : 'mihomo', text)
   if (summary.error) throw new Error(summary.error)
@@ -20,7 +20,7 @@ export function prepareImport(target: Client, decoded: string) {
   let skipped = list?.skipped ?? 0
   if (target === 'shadowrocket' && !config) {
     // The app owns these nodes. Only offer usable remarks in the relay picker.
-    const pool = mihomoCandidates({ exit: { server: '' }, relayNames: [], providerNames: [] }, text)
+    const pool = mihomoCandidates({ exit: { server: '' }, relayNames: [], providerNames: [], includeNotices: true }, text)
     const names = pool.nodes.filter(name => {
       try { checkNodeName(name); return !name.includes('://') && !name.includes('，') }
       catch { return false }
