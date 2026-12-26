@@ -162,6 +162,45 @@ describe('compact Mihomo transfer', () => {
     await expect(readTransfer(encryptedFixture(data, code), code)).rejects.toThrow('二维码')
   })
 
+  it('rebuilds a full profile from its settings instead of repeating every rule', async () => {
+    const profile = '# do-not-transmit\n' + [
+      'mixed-port: 7890', 'proxies:', '  - { name: HK, type: socks5, server: 192.0.2.11, port: 1080 }',
+      'proxy-providers:', '  travel: { type: http, url: "https://sub.example.org/list", interval: 3600 }',
+      'proxy-groups:', '  - { name: Default, type: select, proxies: [HK], use: [travel] }',
+      'dns: { enable: true, nameserver: [system] }', 'rules:', '  - DOMAIN-SUFFIX,example.net,DIRECT', '  - MATCH,Default',
+    ].join('\n')
+    const sent: Transfer = { client: 'mihomo', text: mihomoYaml(plan, profile) }
+    const { link, code } = await secureTransferLink(sent, page, { plan, original: profile })
+    const hash = new URL(link).hash
+    const data = decryptPacket(hash, code)
+    expect(data).toMatchObject({ recipe: 1 })
+    expect(data).not.toHaveProperty('nodes')
+    expect(JSON.stringify(data)).not.toContain('do-not-transmit')
+    expect(await readTransfer(hash, code)).toEqual(sent)
+    for (const source of [undefined, 1, data.source + '\nallow-lan: true', 'proxies: [']) {
+      await expect(readTransfer(encryptedFixture({ ...data, source }, code), code)).rejects.toThrow('二维码')
+    }
+  })
+
+  it('never sends a landing that the new export has replaced', async () => {
+    const small = { ...plan, aiDomains: plan.aiDomains.slice(0, 3) }
+    const retired = { ...small, exit: { ...plan.exit, server: '203.0.113.77', password: 'retired-secret' } }
+    const previous = mihomoYaml(retired, original)
+    const sent: Transfer = { client: 'mihomo', text: mihomoYaml(small, previous) }
+    expect(sent.text).not.toContain('retired-secret')
+    const { link, code } = await secureTransferLink(sent, page, { plan: small, original: previous })
+    expect(decryptPacket(new URL(link).hash, code)).toEqual(sent)
+  })
+
+  it('restores public direct addresses with the compact recipe', async () => {
+    const direct = { ...plan, directIps: ['203.0.113.10/32'] }
+    const sent: Transfer = { client: 'mihomo', text: mihomoYaml(direct, original) }
+    const { link, code } = await secureTransferLink(sent, page, { plan: direct, original })
+    const hash = new URL(link).hash
+    expect(decryptPacket(hash, code).recipe).toBe(1)
+    expect(await readTransfer(hash, code)).toEqual(sent)
+  })
+
   it('never carries credentials from an unavailable chain or an unrelated profile', async () => {
     const unavailable = { ...plan, aiDomains: plan.aiDomains.slice(0, 3), relayNames: ['missing'] }
     const blocked: Transfer = { client: 'mihomo', text: mihomoYaml(unavailable, original) }

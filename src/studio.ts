@@ -1,5 +1,5 @@
 import { computed, reactive, ref, toRaw } from 'vue'
-import { services } from './servicePresets'
+import { presetDomains, services } from './servicePresets'
 import { validatePlan } from './engine/inputs'
 import { egressHost, egressUrl } from './engine/egress'
 import { mihomoCandidates, mihomoYaml, parseConfig, vergeScript } from './engine/mihomo'
@@ -38,13 +38,14 @@ export function blankWorkspace(name: string) {
     sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
     rocketCandidates: [] as string[],
     step: 0, visited: [] as number[], sample: false, sampleOrigin: 0, testEgress: true,
-    selected: ['OpenAI', 'Claude', 'Gemini'],
-    customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'),
+    // OpenAI and Claude sign-in pages may require a Cloudflare challenge.
+    selected: ['OpenAI', 'Claude', 'Gemini', 'Cloudflare 验证'],
+    customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'), publicIps: '',
     plan: {
       exit: newExit('住宅出口'),
       relayMode: 'auto', manualNode: '', relayNames: [], providerNames: [],
       aiDns: 'https://1.1.1.1/dns-query', intranetDns: 'system',
-    } as Omit<Plan, 'aiDomains' | 'intranetDomains' | 'intranetCidrs'>,
+    } as Omit<Plan, 'aiDomains' | 'intranetDomains' | 'intranetCidrs' | 'directIps'>,
   }
 }
 
@@ -113,7 +114,7 @@ export const plan = computed<Plan>(() => {
       bindings.set(name, bindings.has(name) && bindings.get(name) !== index ? 0 : index)
     }
   }
-  for (const service of serviceGroups.value) bind(service.domains, w.serviceTargets[service.name] ?? 1)
+  for (const service of serviceGroups.value) bind(presetDomains(service, w.selected), w.serviceTargets[service.name] ?? 1)
   bind(splitList(w.customDomains), 1)
   w.additional.forEach((item, i) => bind(splitList(item.domains), i + 2))
   if (w.testEgress) {
@@ -127,6 +128,7 @@ export const plan = computed<Plan>(() => {
     aiDomains: [...bindings.keys()],
     intranetDomains: splitList(w.privateDomains),
     intranetCidrs: splitList(w.ranges),
+    directIps: splitList(w.publicIps),
   }
   if (!rocket.value) return shared
   return {

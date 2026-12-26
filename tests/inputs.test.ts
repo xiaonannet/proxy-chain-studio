@@ -43,6 +43,32 @@ describe('imported plans', () => {
     expect(() => validatePlan({ ...plan, intranetDomains: [domain] }, 'verge')).toThrow(/重叠/)
   })
 
+  it('names both sides of an overlap in either direction', () => {
+    expect(() => validatePlan({ ...plan, intranetDomains: ['lan.test', '*.test'] }, 'verge')).toThrow('内网域名 test 与保护域名 ai.test 重叠')
+    expect(() => validatePlan({ ...plan, intranetDomains: ['git.ai.test'] }, 'verge')).toThrow('内网域名 git.ai.test 与保护域名 ai.test 重叠')
+  })
+
+  it.each(['corp.example', '*.corp.example', '+.corp.example', '.corp.example', 'https://corp.example/login'])(
+    'covers the root and every subdomain when the intranet entry is %s', entry => {
+      const result = validatePlan({ ...plan, intranetDomains: [entry] }, 'verge')
+      expect(result.intranetDomains).toEqual(['corp.example'])
+      for (const name of ['corp.example', 'git.corp.example', 'a.b.corp.example']) expect(matchRoute(name, result)).toBe('direct')
+      expect(matchRoute('notcorp.example', result)).toBe('original')
+    },
+  )
+
+  it.each(['com', '*.net', 'cn', '*.com.cn', '+.co.uk', '.edu.cn'])('rejects the public suffix %s as an intranet domain', entry => {
+    expect(() => validatePlan({ ...plan, intranetDomains: [entry] }, 'verge')).toThrow(/范围过大/)
+  })
+
+  it.each(['lan', 'corp', 'internal', 'example.cn', 'example.com.cn', 'co.example'])('keeps the specific intranet zone %s', entry => {
+    expect(validatePlan({ ...plan, intranetDomains: [entry] }, 'verge').intranetDomains).toEqual([entry])
+  })
+
+  it.each(['..corp.example', '*corp.example', '*.*.corp.example', '*.', '.'])('rejects the malformed wildcard %s', entry => {
+    expect(() => validatePlan({ ...plan, intranetDomains: [entry] }, 'verge')).toThrow(/有效域名/)
+  })
+
   it.each([
     { type: 'ssh' }, { name: 'A,B' }, { server: '[::1]:80' }, { server: 'user@host.test' },
     { server: '0x7f000001' }, { server: '127.1' }, { server: '192.168.01.1' },
@@ -57,6 +83,37 @@ describe('imported plans', () => {
     '2001:db8::/32', 'fd12::/129', '::ffff:192.168.1.1/128', 'not-an-ip/16',
   ])('disallows misaligned, invalid or non-private networks %s', cidr => {
     expect(() => validatePlan({ ...plan, intranetCidrs: [cidr] }, 'verge')).toThrow()
+  })
+
+  it('normalizes public direct addresses and omits an empty list', () => {
+    const entries = ['203.0.113.10', '203.0.113.10/32', '198.51.100.0/24']
+    const result = validatePlan({ ...plan, directIps: entries }, 'verge')
+    expect(result.directIps).toEqual(['203.0.113.10/32', '198.51.100.0/24'])
+    expect(validatePlan(result, 'verge')).toEqual(result)
+    expect(validatePlan({ ...plan, directIps: [] }, 'verge')).toEqual(plan)
+    expect(matchRoute('203.0.113.10', result)).toBe('direct')
+    expect(matchRoute('http://198.51.100.255:8848/nacos', result)).toBe('direct')
+    expect(matchRoute('203.0.113.11', result)).toBe('original')
+    expect(matchRoute('198.51.101.0', result)).toBe('original')
+  })
+
+  it.each([
+    '203.0.113.0/23', '0.0.0.0/0', '0.0.0.0', '224.0.0.1', '255.255.255.255', '203.0.113.10/24', '203.0.113.10/33',
+    '203.0.113.10:3306', '203.0.113', '203.0.113.010', '256.1.1.1', '0x7f000001', '2001:db8::1', 'db.example', '203.0.113.10,DIRECT', '',
+  ])('rejects the unsafe or malformed public address %s', entry => {
+    expect(() => validatePlan({ ...plan, directIps: [entry] }, 'verge')).toThrow(/^直连公网 IP/)
+  })
+
+  it.each(['10.0.0.1', '127.0.0.1', '169.254.1.1', '172.16.0.0/24', '192.168.1.1'])(
+    'keeps the private address %s out of the public list', entry => {
+      const range = entry.includes('/') ? entry : entry + '/32'
+      expect(() => validatePlan({ ...plan, directIps: [entry] }, 'verge')).toThrow('不含私有地址，请将 ' + range + ' 填入')
+      expect(validatePlan({ ...plan, intranetCidrs: [range] }, 'verge').intranetCidrs).toEqual([range])
+    },
+  )
+
+  it.each(['x', [null], ['1.1.1.1\n2.2.2.2'], {}])('rejects a malformed public list #%#', directIps => {
+    expect(() => validatePlan({ ...plan, directIps }, 'verge')).toThrow()
   })
 })
 

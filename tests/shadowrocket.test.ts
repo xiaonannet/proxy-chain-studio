@@ -77,6 +77,14 @@ describe('Shadowrocket export', () => {
     expect(shadowrocketConf(plan, result)).toBe(result)
   })
 
+  it('sends listed public addresses direct between the protected and original rules', () => {
+    const result = shadowrocketConf({ ...plan, directIps: ['203.0.113.10/32'] }, original)
+    const rule = result.indexOf('IP-CIDR,203.0.113.10/32,DIRECT,no-resolve')
+    expect(rule).toBeGreaterThan(result.indexOf('DOMAIN-SUFFIX,ai.example,PCS-Exit'))
+    expect(rule).toBeLessThan(result.indexOf('DOMAIN-SUFFIX,example,DIRECT'))
+    expect(shadowrocketConf(plan, result)).toBe(shadowrocketConf(plan, original))
+  })
+
   it('removes stale routes and blocks protected traffic if the last relay disappears', () => {
     const previous = shadowrocketConf(plan, original)
     const updated = shadowrocketConf({ ...plan, aiDomains: ['new.example'], relayNames: [] }, previous)

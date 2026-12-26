@@ -37,17 +37,28 @@
 <details>
 <summary><strong>怎样为 Google、YouTube 和 Gemini 分别选落地？</strong></summary>
 
-第四步默认只勾选 OpenAI、Claude 和 Gemini。在「常用服务」勾选 Google 和 YouTube，再到「为服务指定落地」分别选择出口。「全选本类」和「清空本类」只影响所在分类。
+第四步默认勾选 OpenAI、Claude、Gemini 和 Cloudflare 验证。在「常用服务」勾选 Google 和 YouTube，再到「为服务指定落地」分别选择出口。「全选本类」和「清空本类」只影响所在分类。
 
 | 分类 | 可选服务 |
 | --- | --- |
-| AI 服务 | OpenAI、Claude、Gemini、GitHub Copilot、Cursor、Grok、Kiro、Perplexity、OpenRouter、Hugging Face、DeepSeek |
-| 常用服务 | Google、YouTube、GitHub、Wikipedia、Bing、Netflix、Spotify、hCaptcha |
+| AI 对话 | OpenAI、Claude、Gemini、NotebookLM、Meta AI / Muse、Grok、Copilot、Perplexity、Mistral、DeepSeek、Kimi、Qwen、Z.ai、Dola、Poe、Genspark、Manus、Character.AI、Duck.ai、You.com、Venice、Pi |
+| AI 编程 | GitHub Copilot、Cursor、Devin / Windsurf、Antigravity、Kiro、Trae、JetBrains AI、Augment、Factory、Warp、OpenCode、Cline、Kilo Code、Replit、Lovable、Bolt、v0 |
+| AI 模型平台 | OpenRouter、Hugging Face、Groq、Cerebras、Together AI、Fireworks AI、Replicate、fal、NVIDIA NIM、Cohere、Ollama、Arena |
+| AI 创作与办公 | Midjourney、Google Labs、Runway、Kling、MiniMax、Luma、Pika、Higgsfield、HeyGen、Suno、Udio、ElevenLabs、FLUX、Ideogram、Leonardo.Ai、Krea、Stability AI、Adobe Firefly、PixPix、Civitai、Notion、DeepL、Grammarly、Gamma |
+| 常用服务 | Google、YouTube、GitHub、Wikipedia、Bing、Netflix、Spotify、Cloudflare 验证、reCAPTCHA、hCaptcha |
 | 社交与通讯 | X、Telegram、Instagram、Discord、Facebook、Reddit、WhatsApp、LinkedIn |
 
 Google 覆盖 `google.com` 及其子域名，包括 Gmail。单独勾选 Gemini 时，`gemini.google.com` 等更具体的规则优先。YouTube 包含播放和缩略图域名，可独立选择。用「测试中心 → 分流模拟」检查每个域名实际匹配的规则。
 
-预设只匹配列出的域名及其子域名。共享登录页、其他地区站点和直接通过 IP 联网的应用可能走其他规则。
+Cloudflare 验证只覆盖人机验证使用的 `challenges.cloudflare.com`，不含 `cloudflare.com` 的其他服务。它由多个网站共用，只能指定一个落地。
+
+reCAPTCHA 与谷歌搜索共用 `www.google.com`，默认不勾选。单独勾选后，谷歌搜索网页也会走它的落地。同时勾选 Google 时，`google.com` 下的验证跟随 Google 的落地。
+
+很多 AI 产品使用多个域名，例如 Muse 使用 `muse.ai` 和 `meta.ai`，可灵使用 `kling.ai` 和 `klingai.com`。预设收录了已知的登录、接口和内容域名，会一起走同一个落地。鼠标悬停在服务上可查看完整列表。Meta AI / Muse 使用 Facebook 或 Instagram 账号登录时，请一并勾选对应服务。
+
+预设只匹配列出的域名及其子域名。共享登录页和其他地区站点可能走其他规则。
+
+在 Mihomo 和 Clash Verge 中，应用直接通过 IP 联网时，配置会从连接中识别域名，再按保护规则处理。连接未携带域名，或网站启用了 ECH 时无法识别，建议关闭浏览器的「安全 DNS」。小火箭配置不含这项识别。
 
 </details>
 
@@ -57,6 +68,24 @@ Google 覆盖 `google.com` 及其子域名，包括 Gmail。单独勾选 Gemini 
 在第三步填写第一个节点，再点「添加落地」填入第二个节点。第四步选中 OpenAI 和 Claude，在「为服务指定落地」中分别选择落地 1 和落地 2。右侧链路预览会同步列出绑定关系。「载入示例」可以直接体验这组设置。
 
 同一域名只能绑定一个落地，子域名可单独指定更具体的规则。各落地共享中转策略，Mihomo 和 Clash Verge 的保护域名 DoH 请求随对应落地转发。移除节点前，先调整绑定到它的服务和域名。
+
+</details>
+
+<details>
+<summary><strong>公司内网有很多子域名，需要逐个填写吗？</strong></summary>
+
+在第四步「直连名单」填写主域名即可，自动包含所有子域名。例如填写 `corp.example`，`git.corp.example` 和 `a.b.corp.example` 都会直连。`*.corp.example`、`+.corp.example` 和 `.corp.example` 的效果相同。
+
+`cn`、`com.cn` 等公共后缀会让无关的公网网站直连，因此不能填写。`lan`、`internal` 等内网专用后缀可以填写。内网域名与保护域名重叠时，按提示移除其中一项。
+
+</details>
+
+<details>
+<summary><strong>数据库或服务器只允许白名单 IP 访问，怎样直连？</strong></summary>
+
+在第四步「直连名单 → 直连公网 IP」填写目标地址，例如 `203.0.113.10` 或 `203.0.113.0/24`。流量会从本机真实公网 IP 发出，不经过中转和落地。仅支持 IPv4，网段最宽 `/24`，不需要填写端口。
+
+保护域名的规则始终优先。通过域名访问的服务请填到「内网域名」，这条规则主要匹配直接使用 IP 发起的连接。
 
 </details>
 

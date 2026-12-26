@@ -9,13 +9,14 @@ type Stamp = {
   policy: Record<string, unknown>
   policyOrder?: string[]
   directFollow?: boolean | null
+  sniffer?: unknown
   sources: string[]
 }
 
 export const subscriptionNoticePattern = '剩余|剩餘|到期|过期|過期|官网|官網|套餐|重置|订阅|訂閱|有效期|流量(?:剩余|剩餘|已用|用尽|查询|超出|不足|统计|更新)|流量\\s*[:：]\\s*\\d+(?:\\.\\d+)?\\s*(?:[KMGT]i?B|%)|^\\s*流量\\s*$|traffic remaining|expire|reset in'
 export const isSubscriptionNotice = (name: string) => new RegExp(subscriptionNoticePattern, 'i').test(name)
 
-// These two functions are also emitted by vergeScript. Keep their runtime
+// The next three functions are also emitted by vergeScript. Keep their runtime
 // dependencies local or pass them as explicit arguments.
 function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry, excluded = subscriptionNoticePattern) {
   // Traffic multipliers are ordinary node metadata. Keep the expression
@@ -138,6 +139,8 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     }
     if (previous.directFollow === null) delete dns['direct-nameserver-follow-policy']
     else if (previous.directFollow !== undefined) dns['direct-nameserver-follow-policy'] = previous.directFollow
+    if (previous.sniffer === null) delete config.sniffer
+    else if (previous.sniffer !== undefined) config.sniffer = previous.sniffer
   }
 
   // Re-check the whole namespace on reimport: adding an exit can now collide
@@ -277,7 +280,7 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     tables[table] = [
       ...routes.map(({ host, target }) => 'DOMAIN-SUFFIX,' + host + ',' + (network === 'TCP' ? target : 'REJECT')),
       ...plan.intranetDomains.map(host => 'DOMAIN-SUFFIX,' + host + ',DIRECT'),
-      ...plan.intranetCidrs.map(cidr => (cidr.includes(':') ? 'IP-CIDR6,' : 'IP-CIDR,') + cidr + ',DIRECT,no-resolve'),
+      ...[...plan.intranetCidrs, ...(plan.directIps ?? [])].map(cidr => (cidr.includes(':') ? 'IP-CIDR6,' : 'IP-CIDR,') + cidr + ',DIRECT,no-resolve'),
     ]
     dispatch.push('SUB-RULE,(NETWORK,' + network.toLowerCase() + '),' + table)
   }
@@ -299,7 +302,7 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     }
   }
   const overwritten: Entry = Object.create(null)
-  const nextStamp: Stamp = { prefix, policy: overwritten, sources }
+  const nextStamp: Stamp = { prefix, policy: overwritten, sources, sniffer: config.sniffer ?? null }
   const suffixes = new Set(Object.keys(overrides).map(key => key.slice(2).toLowerCase()))
   if (suffixes.size || (previous && Object.keys(record(previous.policy)).length)) {
     // Mihomo combines adjacent domain policies into a trie. A more specific
@@ -341,8 +344,58 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     }
     config.dns = dns
   }
+
+  // Apps that resolve names themselves connect by IP and would miss every domain
+  // rule. Recover the name from the handshake, keeping an active sniffer's options.
+  const current = record(config.sniffer)
+  const active = current.enable === true
+  const sniff: Entry = active ? { ...record(current.sniff) } : {}
+  const sniffPorts: [string, number[]][] = [['TLS', [443, 8443]], ['HTTP', [80]], ['QUIC', [443, 8443]]]
+  for (const [protocol, ports] of sniffPorts) {
+    const key = Object.keys(sniff).find(name => name.toUpperCase() === protocol) ?? protocol
+    const options = record(sniff[key])
+    const listed: unknown[] = Array.isArray(options.ports) ? options.ports : []
+    sniff[key] = { ...options, ports: [...listed, ...ports.filter(port => !listed.some(item => String(item) === String(port)))] }
+  }
+  const sniffer: Entry = {
+    ...(active ? current : { 'override-destination': false }),
+    enable: true, 'parse-pure-ip': true, 'force-dns-mapping': true, sniff,
+  }
+  if (active) {
+    // Replacing a private address with its name would skip the intranet rules.
+    const skipped: unknown[] = Array.isArray(current['skip-dst-address']) ? current['skip-dst-address'] : []
+    sniffer['skip-dst-address'] = [...new Set([...skipped, ...plan.intranetCidrs])]
+  }
+  if (Array.isArray(sniffer['skip-domain'])) {
+    sniffer['skip-domain'] = sniffer['skip-domain'].filter(entry => {
+      const name = String(entry).toLowerCase().replace(/^[+*]?[.]/, '')
+      return !plan.aiDomains.some(host => ('.' + name).endsWith('.' + host) || ('.' + host).endsWith('.' + name))
+    })
+  }
+  config.sniffer = sniffer
   config[stampKey] = nextStamp
   return config
+}
+
+// Clash Verge Rev keeps the original profile when a script throws, which would
+// carry protected domains. Return a valid config that only reaches the direct list.
+function blockTraffic(config: unknown, plan: Plan): Entry {
+  const blocked: Entry = { ...(config as Entry) }
+  for (const key of [
+    'proxies', 'proxy-providers', 'rule-providers', 'sub-rules', 'sniffer', 'tunnels', 'listeners',
+    'ss-config', 'vmess-config', 'tuic-server', 'iptables', 'x-proxy-chain-studio',
+  ]) delete blocked[key]
+  const group = 'PCS · 生成失败已阻断'
+  blocked.mode = 'rule'
+  blocked['proxy-groups'] = [{ name: group, type: 'select', proxies: ['REJECT'] }]
+  blocked.rules = [
+    ...plan.intranetDomains.map(host => 'DOMAIN-SUFFIX,' + host + ',DIRECT'),
+    ...[...plan.intranetCidrs, ...(plan.directIps ?? [])].map(cidr =>
+      (cidr.includes(':') ? 'IP-CIDR6,' : 'IP-CIDR,') + cidr + ',DIRECT,no-resolve'),
+    'MATCH,' + group,
+  ]
+  blocked.dns = { enable: true, 'enhanced-mode': 'fake-ip', nameserver: [plan.intranetDns || 'system'] }
+  return blocked
 }
 
 export function vergeScript(plan: Plan): string {
@@ -356,8 +409,16 @@ export function vergeScript(plan: Plan): string {
     '',
     'const configure = ' + applyPlan.toString() + ';',
     '',
+    'const block = ' + blockTraffic.toString() + ';',
+    '',
     'function main(config) {',
-    '  return configure(config, pcsPlan, pickRelays);',
+    '  try {',
+    '    return configure(config, pcsPlan, pickRelays);',
+    '  } catch (error) {',
+    '    // 客户端会在脚本报错时改用原配置，因此这里直接阻断，避免保护域名走错出口。',
+    '    if (typeof console !== "undefined") console.error("ProxyChain Studio 生成失败，已阻断代理流量。" + error);',
+    '    return block(config, pcsPlan);',
+    '  }',
     '}',
     '',
   ].join('\n')
