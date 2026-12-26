@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
 import { mihomoCandidates, mihomoYaml, vergeScript } from '../src/engine/mihomo'
 import type { Plan } from '../src/engine/model'
@@ -155,6 +155,71 @@ describe('Mihomo and Clash Verge', () => {
     expect(reduced).not.toContain('exit.example.net')
     expect(parse(reduced).dns['nameserver-policy']['+.claude.ai']).toBeUndefined()
     expect(parse(mihomoYaml(plan, reduced))).toEqual(parse(reduced))
+  })
+
+  it('recovers protected names from connections made by IP without redirecting other traffic', () => {
+    const { sniffer } = parse(mihomoYaml(plan, stringify(original)))
+    expect(sniffer).toEqual({
+      enable: true, 'parse-pure-ip': true, 'force-dns-mapping': true, 'override-destination': false,
+      sniff: { TLS: { ports: [443, 8443] }, HTTP: { ports: [80] }, QUIC: { ports: [443, 8443] } },
+    })
+    const disabled = { ...original, sniffer: { enable: false, 'override-destination': true, sniff: { TLS: { ports: [1] } } } }
+    expect(parse(mihomoYaml(plan, stringify(disabled))).sniffer).toEqual(sniffer)
+  })
+
+  it('keeps an active sniffer, except where it would hide protected names, and restores it on re-import', () => {
+    const custom = {
+      enable: true, 'parse-pure-ip': false, 'override-destination': true, 'skip-dst-address': ['91.108.4.0/22'],
+      'skip-domain': ['Mijia Cloud', '+.apple.com', '+.example.com', 'api.example.com', '+.notexample.com'],
+      sniff: { tls: { ports: ['443', '10000-10010'] }, HTTP: { ports: ['8080-8880'], 'override-destination': false } },
+    }
+    const text = mihomoYaml(plan, stringify({ ...original, sniffer: custom }))
+    const output = parse(text)
+    expect(output.sniffer).toEqual({
+      ...custom, 'parse-pure-ip': true, 'force-dns-mapping': true, 'skip-domain': ['Mijia Cloud', '+.apple.com', '+.notexample.com'],
+      'skip-dst-address': ['91.108.4.0/22', ...plan.intranetCidrs],
+      sniff: {
+        tls: { ports: ['443', '10000-10010', 8443] },
+        HTTP: { ports: ['8080-8880', 80], 'override-destination': false }, QUIC: { ports: [443, 8443] },
+      },
+    })
+    expect(parse(mihomoYaml(plan, text))).toEqual(output)
+    const moved = parse(mihomoYaml({ ...plan, aiDomains: ['claude.ai'] }, text))
+    expect(moved.sniffer['skip-domain']).toEqual(custom['skip-domain'])
+  })
+
+  it.each([
+    ['rules', { a: 1 }], ['proxies', ['bad']], ['proxy-groups', 'bad'], ['proxy-providers', []], ['sub-rules', [1]],
+    ['dns', []], ['sniffer', 'bad'],
+  ])('blocks proxied traffic instead of falling back to the profile when %s is malformed', (key, value) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = new Function(vergeScript({ ...plan, directIps: ['203.0.113.10/32'] }) + '\nreturn main')()
+      const output = run({ ...structuredClone(original), 'mixed-port': 7890, tunnels: ['tcp,127.0.0.1:1,example.com:443,Default'], [key]: value })
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(output.rules).toEqual([
+        'DOMAIN-SUFFIX,corp.test,DIRECT', 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve', 'IP-CIDR6,fc00::/7,DIRECT,no-resolve',
+        'IP-CIDR,203.0.113.10/32,DIRECT,no-resolve', 'MATCH,PCS · 生成失败已阻断',
+      ])
+      expect(output['proxy-groups']).toEqual([{ name: 'PCS · 生成失败已阻断', type: 'select', proxies: ['REJECT'] }])
+      expect(output).toMatchObject({ mode: 'rule', 'mixed-port': 7890, dns: { enable: true, nameserver: ['system'] } })
+      for (const removed of ['proxies', 'proxy-providers', 'sub-rules', 'sniffer', 'tunnels']) expect(output).not.toHaveProperty(removed)
+      expect(JSON.stringify(output)).not.toContain(plan.exit.password)
+    } finally { log.mockRestore() }
+  })
+
+  it('sends listed public addresses direct after protected rules and removes them on re-import', () => {
+    const direct = { ...plan, directIps: ['203.0.113.10/32', '198.51.100.0/24'] }
+    const text = mihomoYaml(direct, stringify(original))
+    const output = parse(text)
+    const listed = ['IP-CIDR,203.0.113.10/32,DIRECT,no-resolve', 'IP-CIDR,198.51.100.0/24,DIRECT,no-resolve']
+    for (const table of ['PCS · TCP', 'PCS · UDP']) {
+      expect(output['sub-rules'][table][0]).toMatch(/^DOMAIN-SUFFIX,example\.com,/)
+      expect(output['sub-rules'][table].slice(-2)).toEqual(listed)
+    }
+    const run = new Function(vergeScript(direct) + '\nreturn main')()
+    expect(run(structuredClone(original))).toEqual(output)
+    expect(parse(mihomoYaml(plan, text))).toEqual(parse(mihomoYaml(plan, stringify(original))))
   })
 
   it('binds TCP to one chained exit and rejects AI UDP before original rules', () => {

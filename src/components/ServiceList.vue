@@ -29,6 +29,7 @@ const ruleError = computed(() => stepErrors.value[3])
 const dnsError = computed(() => /DNS|Host/.test(ruleError.value))
 const lanError = computed(() => !dnsError.value && !ruleError.value.includes('落地') && protectedDomains.value !== null && Boolean(ruleError.value) && plan.value.aiDomains.length > 0)
 const cidrError = computed(() => lanError.value && /^(内网直连仅接受|请填写网段|内网网段)/.test(ruleError.value))
+const publicIpError = computed(() => lanError.value && ruleError.value.startsWith('直连公网 IP'))
 const dnsSummary = computed(() => {
   if (rocket.value) return '代理远端解析'
   if (!fields.value.aiDns) return '沿用原配置'
@@ -98,20 +99,26 @@ watchPostEffect(() => {
     <div class="advanced">
       <details ref="lan">
         <summary>
-          <Network/><b>内网直连</b>
-          <small>{{ plan.intranetDomains.length }} 个域名 · {{ plan.intranetCidrs.length }} 个网段</small><ChevronDown/>
+          <Network/><b>直连名单</b>
+          <small>{{ plan.intranetDomains.length }} 个域名 · {{ plan.intranetCidrs.length }} 个网段{{ plan.directIps?.length ? ' · ' + plan.directIps.length + ' 个公网 IP' : '' }}</small><ChevronDown/>
         </summary>
         <div class="stack">
           <div class="pair">
             <label>内网域名<textarea v-model="active.privateDomains" rows="3" spellcheck="false" autocapitalize="off"
-              placeholder="corp.example" :aria-invalid="lanError && !cidrError"></textarea></label>
+              placeholder="每行一个主域名，例如 corp.example" aria-describedby="intranet-hint"
+              :aria-invalid="lanError && !cidrError && !publicIpError"></textarea></label>
             <label>直连网段（CIDR）<textarea v-model="active.ranges" rows="3" spellcheck="false" placeholder="10.0.0.0/8"
               :aria-invalid="cidrError"></textarea></label>
           </div>
+          <p id="intranet-hint" class="hint">内网域名填一级主域名即可，自动包含所有子域名。例如填 corp.example，git.corp.example 和 a.b.corp.example 都会直连，与 *.corp.example 写法等效。</p>
           <div class="line custom">
             <button class="link" @click="active.ranges = lanRanges.join('\n')">恢复常用私有网段</button>
             <button class="link" @click="active.ranges = ''">清空网段</button>
           </div>
+          <label>直连公网 IP<textarea v-model="active.publicIps" rows="2" spellcheck="false" autocapitalize="off"
+            placeholder="可选，每行一个，例如 203.0.113.10" aria-describedby="public-ip-hint"
+            :aria-invalid="publicIpError"></textarea></label>
+          <p id="public-ip-hint" class="hint">适合只认白名单 IP 的数据库、配置中心等，对方会看到本机的真实公网 IP。支持 IPv4 地址或 /24 至 /32 网段，不含端口。用域名访问的服务请填到「内网域名」。</p>
         </div>
       </details>
       <details ref="dns">

@@ -173,7 +173,7 @@ export function shadowrocketConf(plan: Plan, original: string, confirmed: readon
 
   const rules = protectedRules(plan, names.length ? landings : [])
   rules.push(...plan.intranetDomains.map(domain => `DOMAIN-SUFFIX,${domain},DIRECT`))
-  rules.push(...plan.intranetCidrs.map(cidr => `IP-CIDR,${cidr},DIRECT,no-resolve`))
+  rules.push(...[...plan.intranetCidrs, ...(plan.directIps ?? [])].map(cidr => `IP-CIDR,${cidr},DIRECT,no-resolve`))
   insert('Rule', rules)
   const originalRules = sections.get('rule')!.lines
   if (!originalRules.some(line => /^\s*FINAL\s*,/i.test(line))) originalRules.push('FINAL,PROXY')

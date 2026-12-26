@@ -18,6 +18,8 @@ export interface Plan {
   aiDomains: string[]
   intranetDomains: string[]
   intranetCidrs: string[]
+  /** Public IPv4 destinations that bypass every exit, stored as /24 to /32 networks. */
+  directIps?: string[]
   aiDns: string
   intranetDns: string
 }

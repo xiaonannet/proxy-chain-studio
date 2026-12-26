@@ -44,7 +44,7 @@ const simulated = computed(() => {
   if (!target.value.trim()) return { paths: [], note: '输入网址、域名或 IP 地址。' }
   try {
     const action = resolveRoute(target.value, plan.value)
-    if (action === 'direct') return { paths: ['内网规则', 'DIRECT 直连'], note: '命中当前方案的内网域名或网段。' }
+    if (action === 'direct') return { paths: ['直连名单', 'DIRECT 直连'], note: '命中当前方案的内网域名、网段或公网 IP。' }
     if (action === 'original') return {
       paths: ['其他流量', rocket.value && !original.value ? '默认代理' : '原订阅规则'],
       note: '当前方案未接管此目标，具体去向由客户端的后续规则决定。',

@@ -83,8 +83,20 @@ function isIp(value: string) {
 
 function domain(value: string) {
   const message = '请输入有效域名或 HTTP(S) 网址，IP 地址请填入网段。'
-  const name = target(value.replace(/^[*+]\./, ''), message)
+  const name = target(value.replace(/^[*+]?\./, ''), message)
   if (isIp(name)) throw new Error(message)
+  return name
+}
+
+// Every entry matches its subdomains, so a registry suffix would send unrelated
+// public sites DIRECT. Private single-label zones such as lan stay available.
+const publicSuffix = /^(?:com|net|org|gov|edu|info|biz|(?:(?:com|net|org|gov|edu|co|ac)\.)?[a-z]{2})$/
+
+function intranetDomain(value: string) {
+  const name = domain(value)
+  if (publicSuffix.test(name)) {
+    throw new Error('内网域名 ' + name + ' 范围过大，会让无关的公网网站直连。请填写完整主域名，例如 corp.example。')
+  }
   return name
 }
 
@@ -111,8 +123,13 @@ const privateNetworks = [
   '::1/128', 'fc00::/7', 'fe80::/10',
 ]
 
+function isNetworkStart(ip: string, prefix: number) {
+  const shift = BigInt((ip.includes(':') ? 128 : 32) - prefix)
+  return ipNumber(ip) === (ipNumber(ip) >> shift << shift)
+}
+
 function privateCidr(value: string) {
-  const message = '内网直连仅接受私有、回环或链路本地网段，例如 10.0.0.0/8。'
+  const message = '内网直连仅接受私有、回环或链路本地网段，例如 10.0.0.0/8。公网地址请填入「直连公网 IP」。'
   const match = /^([^/\s]+)\/(0|[1-9]\d{0,2})$/.exec(value)
   if (!match) throw new Error(message)
   const ip = host(match[1], message)
@@ -121,9 +138,27 @@ function privateCidr(value: string) {
   if (!isIp(ip) || prefix > width || !privateNetworks.some(range =>
     prefix >= Number(range.split('/')[1]) && contains(ip, range)
   )) throw new Error(message)
-  const shift = BigInt(width - prefix)
-  if (ipNumber(ip) !== (ipNumber(ip) >> shift << shift)) {
+  if (!isNetworkStart(ip, prefix)) {
     throw new Error('请填写网段起始地址。单个地址请使用 /32 或 /128。')
+  }
+  return ip + '/' + prefix
+}
+
+// These destinations see the device's own address. Keep each entry narrow, and
+// leave private ranges to the field above so a typo cannot pass in either one.
+function publicCidr(value: string) {
+  const message = '直连公网 IP 仅接受 IPv4 地址或 /24 至 /32 网段，不含端口，例如 203.0.113.10。'
+  const match = /^([\d.]+)(?:\/(2[4-9]|3[0-2]))?$/.exec(value)
+  if (!match) throw new Error(message)
+  const ip = host(match[1], message)
+  const first = Number(ip.split('.')[0])
+  if (first === 0 || first >= 224) throw new Error(message)
+  const prefix = Number(match[2] ?? 32)
+  if (privateNetworks.some(range => contains(ip, range))) {
+    throw new Error('直连公网 IP 不含私有地址，请将 ' + ip + '/' + prefix + ' 填入「直连网段」。')
+  }
+  if (!isNetworkStart(ip, prefix)) {
+    throw new Error('直连公网 IP 的网段请填写起始地址，例如 203.0.113.0/24。单个地址省略斜杠即可。')
   }
   return ip + '/' + prefix
 }
@@ -159,9 +194,9 @@ export function exitNode(input: unknown, client: Client): Plan['exit'] {
   return { name, type, server, port: port(node.port), username, password }
 }
 
-function hasSuffix(name: string, domains: Set<string>) {
+function findSuffix(name: string, domains: Set<string>) {
   const labels = name.split('.')
-  return labels.some((_, index) => domains.has(labels.slice(index).join('.')))
+  return labels.map((_, index) => labels.slice(index).join('.')).find(suffix => domains.has(suffix))
 }
 
 export function validateExits(data: Record<string, unknown>, client: Client) {
@@ -203,14 +238,25 @@ function domainAssignments(data: Record<string, unknown>, domains: string[]) {
 
 export function routes(data: Record<string, unknown>) {
   const aiDomains = list(data.aiDomains, '保护域名', domain)
-  const intranetDomains = list(data.intranetDomains, '内网域名', domain)
+  const intranetDomains = list(data.intranetDomains, '内网域名', intranetDomain)
   const intranetCidrs = list(data.intranetCidrs, '内网网段', privateCidr)
+  const directIps = list(data.directIps ?? [], '直连公网 IP', publicCidr)
   const ai = new Set(aiDomains)
   const local = new Set(intranetDomains)
-  if (aiDomains.some(d => hasSuffix(d, local)) || intranetDomains.some(d => hasSuffix(d, ai))) {
-    throw new Error('内网直连与保护域名重叠，请移除重复域名或有冲突的上级域名。')
+  const overlap = (lan: string, guarded: string) =>
+    new Error('内网域名 ' + lan + ' 与保护域名 ' + guarded + ' 重叠，请移除重复域名或有冲突的上级域名。')
+  for (const name of aiDomains) {
+    const parent = findSuffix(name, local)
+    if (parent) throw overlap(parent, name)
   }
-  return { aiDomains, intranetDomains, intranetCidrs, ...domainAssignments(data, aiDomains) }
+  for (const name of intranetDomains) {
+    const parent = findSuffix(name, ai)
+    if (parent) throw overlap(name, parent)
+  }
+  return {
+    aiDomains, intranetDomains, intranetCidrs, ...(directIps.length ? { directIps } : {}),
+    ...domainAssignments(data, aiDomains),
+  }
 }
 
 export function validateRelays(data: Record<string, unknown>) {
@@ -282,14 +328,16 @@ function decodePart(value: string) {
 export function resolveRoute(input: string, plan: Plan) {
   const name = target(field(input, '测试目标').trim(), '请输入有效域名、网址或 IP 地址。')
   const rules = routes(record(plan))
-  if (isIp(name)) return rules.intranetCidrs.some(cidr => contains(name, cidr)) ? 'direct' : 'original'
+  if (isIp(name)) {
+    return [...rules.intranetCidrs, ...(rules.directIps ?? [])].some(cidr => contains(name, cidr)) ? 'direct' : 'original'
+  }
   const suffixes = new Set(rules.aiDomains)
   const labels = name.split('.')
   for (let i = 0; i < labels.length; i++) {
     const suffix = labels.slice(i).join('.')
     if (suffixes.has(suffix)) return rules.domainExits?.[suffix] ?? 1
   }
-  return hasSuffix(name, new Set(rules.intranetDomains)) ? 'direct' : 'original'
+  return findSuffix(name, new Set(rules.intranetDomains)) ? 'direct' : 'original'
 }
 
 export function matchRoute(input: string, plan: Plan): 'exit' | 'direct' | 'original' {

@@ -41,7 +41,7 @@ describe('service categories', () => {
     toggleServices(common)
     expect(new Set(active.value.selected)).toEqual(new Set([...initial, ...common]))
     toggleServices(common)
-    expect(active.value.selected).toEqual(initial)
+    expect(active.value.selected).toEqual(initial.filter(name => !common.includes(name)))
     toggleServices(common)
     expect(resolveRoute('www.google.com', plan.value)).toBe(2)
     expect(resolveRoute('claude.ai', plan.value)).toBe(2)
@@ -56,7 +56,9 @@ describe('service categories', () => {
     expect(names('r1.googlevideo.com')).toEqual(['YouTube'])
     expect(names('unmatched.invalid')).toEqual([])
     expect(names('')).toEqual(services.map(item => item.name))
-    expect(active.value.selected).toEqual(['OpenAI', 'Claude', 'Gemini'])
+    expect(names('cf 人机验证')).toEqual(['Cloudflare 验证'])
+    expect(names('challenges.cloudflare.com')).toEqual(['Cloudflare 验证'])
+    expect(active.value.selected).toEqual(['OpenAI', 'Claude', 'Gemini', 'Cloudflare 验证'])
   })
 
   it('allows all presets on independent exits without duplicating or overmatching shared domains', () => {
@@ -81,9 +83,73 @@ describe('service categories', () => {
   })
 })
 
+describe('AI presets', () => {
+  const owner = (host: string) => services.filter(service =>
+    service.domains.some(domain => host === domain || host.endsWith('.' + domain))).map(service => service.name)
+
+  it('covers every AI site in the Net.Coffee routing test', () => {
+    for (const host of [
+      'anthropic.com', 'claude.ai', 'chatgpt.com', 'openai.com', 'sora.com', 'grok.com', 'pixpix.com',
+      'www.perplexity.ai', 'midjourney.com', 'mistral.ai', 'poe.com', 'deepl.com', 'notion.so',
+    ]) expect(owner(host), host).toHaveLength(1)
+  })
+
+  it('keeps the companion domains of one product on the same exit', () => {
+    const products = {
+      'Meta AI / Muse': ['muse.ai', 'www.meta.ai', 'vibes.ai', 'x.metaaiusercontent.com', 'dev.meta.ai'],
+      Gemini: ['gemini.google.com', 'aistudio.google.com', 'alkalimakersuite-pa.clients6.google.com', 'generativelanguage.googleapis.com'],
+      Kling: ['kling.ai', 's16-kling.klingai.com'], Runway: ['runway.com', 'app.runwayml.com'], Suno: ['suno.com', 'cdn2.suno.ai'],
+      PixPix: ['pixpix.com', 'static.pixpix.media'], 'Together AI': ['api.together.ai', 'api.together.xyz'],
+    }
+    const names = Object.keys(products)
+    active.value.selected = ['Google', ...names]
+    for (const name of names) active.value.serviceTargets[name] = 2
+    for (const host of Object.values(products).flat()) expect(resolveRoute(host, plan.value), host).toBe(2)
+    for (const host of ['www.google.com', 'mail.google.com']) expect(resolveRoute(host, plan.value)).toBe(1)
+    for (const host of ['www.meta.com', 'x.com', 'storage.googleapis.com', 's3.amazonaws.com']) expect(resolveRoute(host, plan.value)).toBe('original')
+  })
+
+  it('finds Muse by name and keeps new AI presets opt-in', () => {
+    const names = (query: string) => filterPresets(query).flatMap(group => group.items.map(item => item.name))
+    for (const query of ['muse', 'Meta AI', 'www.muse.ai']) expect(names(query)).toEqual(['Meta AI / Muse'])
+    expect(resolveRoute('muse.ai', plan.value)).toBe('original')
+  })
+})
+
+describe('Cloudflare challenge preset', () => {
+  it('sends only the challenge host through the selected exit by default', () => {
+    expect(resolveRoute('challenges.cloudflare.com', plan.value)).toBe(1)
+    active.value.serviceTargets['Cloudflare 验证'] = 2
+    expect(resolveRoute('challenges.cloudflare.com', plan.value)).toBe(2)
+    for (const host of ['cloudflare.com', 'dash.cloudflare.com', 'cdnjs.cloudflare.com', 'one.one.one.one']) {
+      expect(resolveRoute(host, plan.value)).toBe('original')
+    }
+    toggleService('Cloudflare 验证')
+    expect(resolveRoute('challenges.cloudflare.com', plan.value)).toBe('original')
+  })
+})
+
+describe('reCAPTCHA preset', () => {
+  it('stays off by default because it shares a host with Google Search', () => {
+    expect(active.value.selected).not.toContain('reCAPTCHA')
+    toggleService('reCAPTCHA')
+    active.value.serviceTargets.reCAPTCHA = 2
+    for (const host of ['www.google.com', 'recaptcha.google.com', 'www.recaptcha.net']) expect(resolveRoute(host, plan.value)).toBe(2)
+    for (const host of ['mail.google.com', 'www.gstatic.com']) expect(resolveRoute(host, plan.value)).toBe('original')
+  })
+
+  it('never moves Google hosts away from the exit chosen for Google', () => {
+    toggleServices(['Google', 'reCAPTCHA'])
+    active.value.serviceTargets.Google = 2
+    for (const host of ['www.google.com', 'recaptcha.google.com']) expect(resolveRoute(host, plan.value)).toBe(2)
+    expect(resolveRoute('www.recaptcha.net', plan.value)).toBe(1)
+    expect(generate().warning).toBe('')
+  })
+})
+
 describe('Google, YouTube and Gemini presets', () => {
   it('keeps the default selection in blank and sample workspaces', () => {
-    const defaults = ['OpenAI', 'Claude', 'Gemini']
+    const defaults = ['OpenAI', 'Claude', 'Gemini', 'Cloudflare 验证']
     expect(workspaces[0].selected).toEqual(defaults)
     expect(active.value.selected).toEqual(defaults)
     expect(resolveRoute('gemini.google.com', plan.value)).toBe(1)

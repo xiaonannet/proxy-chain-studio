@@ -112,8 +112,8 @@ const defaultRoute = computed(() => {
         <small>{{ serviceGroups.filter(s => (active.serviceTargets[s.name] ?? 1) === i + 1).map(s => s.name).join('、') || '未分配预设服务' }}</small>
       </button>
       <button type="button" :disabled="busy" @click="$emit('jump', 3, 'intranet')">
-        <Network/>内网直连
-        <small v-if="routeSummary">{{ routeSummary.intranetDomains.length }} 个域名 · {{ routeSummary.intranetCidrs.length }} 个网段</small>
+        <Network/>直连名单
+        <small v-if="routeSummary">{{ routeSummary.intranetDomains.length }} 个域名 · {{ routeSummary.intranetCidrs.length }} 个网段{{ routeSummary.directIps ? ' · ' + routeSummary.directIps.length + ' 个公网 IP' : '' }}</small>
         <small v-else>检查规则</small>
       </button>
       <button type="button" :disabled="busy" @click="$emit('jump', 0)"><Globe2/>其他流量<small>{{ defaultRoute }}</small></button>

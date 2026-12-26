@@ -109,7 +109,7 @@ async function digest(text: string) {
 }
 
 // A node-list import has one deterministic selector and no provider URLs,
-// listeners or existing PCS metadata. Only its parsed nodes go into the recipe.
+// listeners or existing PCS metadata, so its nodes alone can rebuild the profile.
 function nodeProfile(proxies: unknown) {
   if (!Array.isArray(proxies) || !proxies.length || proxies.length > 128) throw new Error(invalidPayload)
   const names = proxies.map(node => {
@@ -126,21 +126,28 @@ function nodeProfile(proxies: unknown) {
   }, { lineWidth: 0 })
 }
 
+function isNodeProfile(proxies: unknown, original: string) {
+  try { return nodeProfile(proxies) === original }
+  catch { return false }
+}
+
 async function compactRecipe(text: string, input: RecipeInput) {
   if (input.original.length > maxRecipe) return
   try {
     const source = parseConfig(input.original)
-    const original = nodeProfile(source.proxies)
-    if (stringify(source, { lineWidth: 0 }) !== original) return
+    // An earlier export still holds the landing it replaces. Never send that copy.
+    if ('x-proxy-chain-studio' in source) return
+    const original = stringify(source, { lineWidth: 0 })
     const plan = validatePlan(input.plan, 'mihomo')
-    const { nodes } = mihomoCandidates(plan, source)
+    const { nodes, providers } = mihomoCandidates(plan, source)
     // A fail-closed export with no eligible relay excludes the landing credentials.
-    if (!nodes.length) return
+    if (!nodes.length && !providers.length) return
     plan.relayNames = plan.relayNames.filter(name => nodes.includes(name))
-    plan.providerNames = []
+    plan.providerNames = plan.providerNames.filter(name => providers.includes(name))
     if (!plan.intranetDomains.length) plan.intranetDns = ''
     if (mihomoYaml(plan, original) !== text) return
-    const data = utf8.encode(JSON.stringify({ recipe: 1, plan, nodes: source.proxies, digest: await digest(text) }))
+    const profile = isNodeProfile(source.proxies, original) ? { nodes: source.proxies } : { source: original }
+    const data = utf8.encode(JSON.stringify({ recipe: 1, plan, ...profile, digest: await digest(text) }))
     if (data.byteLength <= maxRecipe) return await compress(data)
   } catch {
     // An unsupported recipe still permits the original encrypted file transfer.
@@ -155,7 +162,8 @@ async function restoreRecipe(data: Record<string, unknown>): Promise<Transfer> {
   const plan = validatePlan(data.plan, 'mihomo')
   // The generated DNS policy repeats the DoH address once for each domain.
   if (plan.aiDomains.length * (plan.aiDns.length + 128) > maxPayload) throw new Error(invalidPayload)
-  const text = mihomoYaml(plan, nodeProfile(data.nodes))
+  if (data.nodes === undefined && typeof data.source !== 'string') throw new Error(invalidPayload)
+  const text = mihomoYaml(plan, data.nodes === undefined ? data.source as string : nodeProfile(data.nodes))
   if (utf8.encode(text).byteLength > maxPayload || await digest(text) !== data.digest) throw new Error(invalidPayload)
   return { client: 'mihomo', text }
 }
