@@ -170,7 +170,7 @@ async function run(kind: Job, node?: string) {
         <select :value="selectedGroup" :disabled="!!job" @change="changeExit">
           <option disabled value="">请选择落地</option>
           <option v-for="item in options" :key="item.group" :value="item.group" :disabled="!item.chain">
-            落地 {{ item.index }}{{ !item.chain ? ' · 绑定不可用' : revealNames ? ' · ' + item.chain.exit : '' }}
+            {{ revealNames && item.chain ? item.chain.exit : '落地 ' + item.index }}{{ !item.chain ? ' · 绑定不可用' : '' }}
           </option>
         </select>
         <small>此处只选择整链测速的目标。客户端仍按原有分流规则联网。</small>
@@ -207,7 +207,7 @@ async function run(kind: Job, node?: string) {
         <table aria-label="整链延迟对比">
           <tbody>
             <tr v-for="item in options" :key="item.group">
-              <th scope="row">落地 {{ item.index }}</th>
+              <th scope="row">{{ revealNames && item.chain ? item.chain.exit : '落地 ' + item.index }}</th>
               <td v-if="typeof chains.get(item.group) === 'number'" class="delay">
                 <span class="bar" aria-hidden="true"><i :style="{width: Number(chains.get(item.group)) / chainStats.max * 100 + '%'}"></i></span>
                 <small v-if="chainStats.successes > 1 && chains.get(item.group) === chainStats.min">最低</small>
@@ -279,7 +279,7 @@ code { color: var(--ink); user-select: all }
 .comparison table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums }
 .comparison tr { border-bottom: 1px solid var(--border) }
 .comparison th, .comparison td { padding: 10px 0 }
-.comparison th { width: 72px; text-align: left; font-weight: 550 }
+.comparison th { width: 36%; padding-right: 10px; text-align: left; font-weight: 550 }
 .comparison td { text-align: right }
 .delay { display: flex; align-items: center; gap: 10px }
 .delay b { min-width: 65px; font-size: 14px; white-space: nowrap }

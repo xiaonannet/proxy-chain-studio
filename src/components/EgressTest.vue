@@ -139,5 +139,5 @@ async function run() {
 .address-value { display: block; font-size: 20px; margin: 4px 0; color: var(--ink); user-select: all }
 .match { color: var(--teal) }
 .probe-links { display: grid; gap: 8px }
-.probe-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.probe-row { overflow-wrap: anywhere; display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
 </style>

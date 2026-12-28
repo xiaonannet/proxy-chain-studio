@@ -28,7 +28,8 @@ function selectPresets() {
   w.additional[1].node.server = '203.0.113.30'
   w.additional[1].rocketName = '住宅 C'
   w.selected = presets.map(item => item.name)
-  for (const { name, exit } of presets) w.serviceTargets[name] = exit
+  const ids = [w.primaryId, ...w.additional.map(item => item.id)]
+  for (const { name, exit } of presets) w.serviceTargets[name] = ids[exit - 1]
   return w
 }
 
@@ -37,7 +38,7 @@ describe('service categories', () => {
     const common = serviceCategories.find(category => category.name === '常用服务')!.items.map(item => item.name)
     const initial = [...active.value.selected]
     toggleService('Google')
-    active.value.serviceTargets.Google = 2
+    active.value.serviceTargets.Google = active.value.additional[0].id
     toggleServices(common)
     expect(new Set(active.value.selected)).toEqual(new Set([...initial, ...common]))
     toggleServices(common)
@@ -67,8 +68,8 @@ describe('service categories', () => {
     expect(new Set(names).size).toBe(names.length)
     expect(new Set(domains).size).toBe(domains.length)
     toggleServices(names)
-    active.value.serviceTargets.Google = 2
-    active.value.serviceTargets.GitHub = 2
+    active.value.serviceTargets.Google = active.value.additional[0].id
+    active.value.serviceTargets.GitHub = active.value.additional[0].id
     expect(resolveRoute('github.com', plan.value)).toBe(2)
     expect(resolveRoute('copilot.github.com', plan.value)).toBe(1)
     expect(resolveRoute('other.googleapis.com', plan.value)).toBe('original')
@@ -103,7 +104,7 @@ describe('AI presets', () => {
     }
     const names = Object.keys(products)
     active.value.selected = ['Google', ...names]
-    for (const name of names) active.value.serviceTargets[name] = 2
+    for (const name of names) active.value.serviceTargets[name] = active.value.additional[0].id
     for (const host of Object.values(products).flat()) expect(resolveRoute(host, plan.value), host).toBe(2)
     for (const host of ['www.google.com', 'mail.google.com']) expect(resolveRoute(host, plan.value)).toBe(1)
     for (const host of ['www.meta.com', 'x.com', 'storage.googleapis.com', 's3.amazonaws.com']) expect(resolveRoute(host, plan.value)).toBe('original')
@@ -119,7 +120,7 @@ describe('AI presets', () => {
 describe('Cloudflare challenge preset', () => {
   it('sends only the challenge host through the selected exit by default', () => {
     expect(resolveRoute('challenges.cloudflare.com', plan.value)).toBe(1)
-    active.value.serviceTargets['Cloudflare 验证'] = 2
+    active.value.serviceTargets['Cloudflare 验证'] = active.value.additional[0].id
     expect(resolveRoute('challenges.cloudflare.com', plan.value)).toBe(2)
     for (const host of ['cloudflare.com', 'dash.cloudflare.com', 'cdnjs.cloudflare.com', 'one.one.one.one']) {
       expect(resolveRoute(host, plan.value)).toBe('original')
@@ -133,14 +134,14 @@ describe('reCAPTCHA preset', () => {
   it('stays off by default because it shares a host with Google Search', () => {
     expect(active.value.selected).not.toContain('reCAPTCHA')
     toggleService('reCAPTCHA')
-    active.value.serviceTargets.reCAPTCHA = 2
+    active.value.serviceTargets.reCAPTCHA = active.value.additional[0].id
     for (const host of ['www.google.com', 'recaptcha.google.com', 'www.recaptcha.net']) expect(resolveRoute(host, plan.value)).toBe(2)
     for (const host of ['mail.google.com', 'www.gstatic.com']) expect(resolveRoute(host, plan.value)).toBe('original')
   })
 
   it('never moves Google hosts away from the exit chosen for Google', () => {
     toggleServices(['Google', 'reCAPTCHA'])
-    active.value.serviceTargets.Google = 2
+    active.value.serviceTargets.Google = active.value.additional[0].id
     for (const host of ['www.google.com', 'recaptcha.google.com']) expect(resolveRoute(host, plan.value)).toBe(2)
     expect(resolveRoute('www.recaptcha.net', plan.value)).toBe(1)
     expect(generate().warning).toBe('')

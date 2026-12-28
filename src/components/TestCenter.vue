@@ -4,7 +4,7 @@ import { Activity, ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, Gl
   Route, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
 import { resolveRoute } from '../engine/inputs'
 import { egressHost } from '../engine/egress'
-import { active, client, clients, exits, generate, modes, original, panel, plan, rocket } from '../studio'
+import { active, client, clients, exitLabel, exits, generate, modes, original, panel, plan, rocket } from '../studio'
 import { exportStep, missingStep, relayMissing, selectedRelays, sourceInfo, stepErrors, steps } from '../progress'
 import Modal from './Modal.vue'
 import ControllerTest from './ControllerTest.vue'
@@ -55,7 +55,7 @@ const simulated = computed(() => {
     }
     const problem = stepErrors.value.find(Boolean)
     return {
-      paths: ['保护域名', modes[plan.value.relayMode], '落地 ' + action + (problem ? ' · 待完善' : '')],
+      paths: ['保护域名', modes[plan.value.relayMode], exitLabel(action) + (problem ? ' · 待完善' : '')],
       note: problem || (rocket.value ? '这是规则目标。手机上需确认该落地的「代理通过」为 PCS-Relay，并已选用这个落地。' : '落地连接失败时请求会被阻断。'),
     }
   } catch (error) { return { paths: [], note: (error as Error).message } }
@@ -134,6 +134,7 @@ function prepare() {
 .checks svg { width: 18px; color: var(--teal) }
 .checks svg:last-child { color: var(--muted) }
 .verdict.problem, .checks .problem { color: var(--action) }
+.path, .verdict { overflow-wrap: anywhere }
 .path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--action) }
 @media (max-width: 575px) {
   .mode-tabs svg { display: none }

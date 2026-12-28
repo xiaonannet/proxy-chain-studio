@@ -29,11 +29,13 @@ export function newExit(name: string): Plan['exit'] {
 }
 
 export function blankWorkspace(name: string) {
+  const primaryId = 'exit-1'
   return {
     name, client: 'verge' as Client, yaml: '', conf: '', manualNames: '', rocketExit: '',
-    additional: [] as { node: Plan['exit']; rocketName: string; domains: string }[],
-    serviceTargets: {} as Record<string, number>,
-    testExit: 1,
+    primaryId, nextExitId: 2,
+    additional: [] as { id: string; node: Plan['exit']; rocketName: string; domains: string }[],
+    serviceTargets: {} as Record<string, string>,
+    testExit: primaryId,
     // Import metadata stays outside Plan. Neither scripts nor transfer codes serialize it.
     sources: {} as Partial<Record<'yaml' | 'conf' | 'names', ImportInfo>>,
     rocketCandidates: [] as string[],
@@ -64,40 +66,33 @@ export const exits = computed(() => {
   if (rocket.value) return [newExit(w.rocketExit), ...w.additional.map(item => newExit(item.rocketName))]
   return [w.plan.exit, ...w.additional.map(item => item.node)]
 })
+// Workspace IDs survive edits, imports and removals. Only the exported Plan uses positions.
+export const exitIds = computed(() => [active.value.primaryId, ...active.value.additional.map(item => item.id)])
+const exitPositions = computed(() => new Map(exitIds.value.map((id, index) => [id, index + 1])))
 export const egressAssignment = computed(() => ({
-  host: egressHost, url: egressUrl, exit: Math.min(exits.value.length, active.value.testExit),
+  host: egressHost, url: egressUrl, exit: exitPositions.value.get(active.value.testExit) ?? -1,
 }))
 export function exitLabel(index: number) {
   const node = exits.value[index - 1]
-  const name = node?.name.trim()
-  const label = '落地 ' + index
-  if (!name || name === label || (node.server && name.includes(node.server))) return label
-  return label + ' · ' + name
+  if (!node) return '请选择落地'
+  return node.name.trim() || '未命名落地 ' + index
 }
 export function addExit() {
   const w = active.value
   let suffix = w.additional.length + 2
   while (exits.value.some(item => item.name === '落地 ' + suffix)) suffix++
-  w.additional.push({ node: newExit('落地 ' + suffix), rocketName: '', domains: '' })
+  w.additional.push({ id: 'exit-' + w.nextExitId++, node: newExit('落地 ' + suffix), rocketName: '', domains: '' })
 }
-export function removeExit(index: number) {
+export function removeExit(id: string) {
   const w = active.value
-  const item = w.additional[index - 2]
-  if (!item || item.domains.trim() || w.selected.some(service => w.serviceTargets[service] === index)) return false
-  w.additional.splice(index - 2, 1)
-  for (let i = index - 2; i < w.additional.length; i++) {
-    const node = w.additional[i].node
-    const next = '落地 ' + (i + 2)
-    if (node.name === '落地 ' + (i + 3) && w.plan.exit.name !== next && !w.additional.some(entry => entry.node.name === next)) {
-      node.name = next
-    }
+  const index = w.additional.findIndex(item => item.id === id)
+  const item = w.additional[index]
+  if (!item || item.domains.trim() || w.selected.some(service => w.serviceTargets[service] === id)) return false
+  w.additional.splice(index, 1)
+  for (const [name, target] of Object.entries(w.serviceTargets)) {
+    if (target === id) delete w.serviceTargets[name]
   }
-  for (const [name, number] of Object.entries(w.serviceTargets)) {
-    if (number === index) delete w.serviceTargets[name]
-    if (number > index) w.serviceTargets[name]--
-  }
-  if (w.testExit === index) w.testExit = 1
-  else if (w.testExit > index) w.testExit--
+  if (w.testExit === id) w.testExit = w.primaryId
   return true
 }
 export const splitList = (value: string) => value.split(/[\s,，;；]+/).filter(Boolean)
@@ -108,23 +103,28 @@ export const serviceGroups = computed(() => services.filter(service => active.va
 export const plan = computed<Plan>(() => {
   const w = active.value
   const bindings = new Map<string, number>()
-  function bind(domains: string[], index: number) {
+  let needsAssignments = w.additional.length > 0
+  function bind(domains: string[], id: string) {
+    // An unknown ID must fail validation even in a single-exit workspace.
+    const index = exitPositions.value.get(id) ?? -1
+    if (index < 0) needsAssignments = true
     for (const name of domains) {
       // Zero marks an ambiguity. Validation prevents export until it is resolved.
       bindings.set(name, bindings.has(name) && bindings.get(name) !== index ? 0 : index)
     }
   }
-  for (const service of serviceGroups.value) bind(presetDomains(service, w.selected), w.serviceTargets[service.name] ?? 1)
-  bind(splitList(w.customDomains), 1)
-  w.additional.forEach((item, i) => bind(splitList(item.domains), i + 2))
+  for (const service of serviceGroups.value) bind(presetDomains(service, w.selected), w.serviceTargets[service.name] ?? w.primaryId)
+  bind(splitList(w.customDomains), w.primaryId)
+  for (const item of w.additional) bind(splitList(item.domains), item.id)
   if (w.testEgress) {
-    bind([egressHost], egressAssignment.value.exit)
+    bind([egressHost], w.testExit)
   }
   const [primary, ...extraExits] = exits.value
   const shared = {
     ...w.plan,
     exit: primary,
-    ...(extraExits.length ? { extraExits, domainExits: Object.fromEntries(bindings) } : {}),
+    ...(extraExits.length ? { extraExits } : {}),
+    ...(needsAssignments ? { domainExits: Object.fromEntries(bindings) } : {}),
     aiDomains: [...bindings.keys()],
     intranetDomains: splitList(w.privateDomains),
     intranetCidrs: splitList(w.ranges),
@@ -166,9 +166,10 @@ export function newWorkspace(kind: 'blank' | 'copy' | 'sample') {
     ].join('\n')
     w.rocketExit = '美国住宅 A'
     w.additional.push({
+      id: 'exit-' + w.nextExitId++,
       node: { ...newExit('美国住宅 B'), server: '203.0.113.20' }, rocketName: '美国住宅 B', domains: '',
     })
-    w.serviceTargets.Claude = 2
+    w.serviceTargets.Claude = w.additional[0].id
     w.manualNames = '香港 01\n东京 02\n新加坡 03'
     w.privateDomains = 'corp.example'
     w.conf = '[General]\n\n[Rule]\nFINAL,PROXY'
