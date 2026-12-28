@@ -25,8 +25,8 @@ function toggle(name: string) {
     </div>
     <template v-if="editable">
       <p>第一次用？直接下载，按下方步骤设置。已在手机上把「代理通过」设为 <b>PCS-Relay</b> 的落地可以勾选，省去手动选出口。</p>
-      <label v-for="(item, i) in choices" :key="item.group" :class="{ enabled: item.preselected }">
-        <input type="checkbox" :aria-label="'导入时预选落地 ' + (i+1)" :checked="item.preselected" @change="toggle(item.name)">
+      <label v-for="item in choices" :key="item.group" :class="{ enabled: item.preselected }">
+        <input type="checkbox" :aria-label="'导入时预选落地 ' + item.name" :checked="item.preselected" @change="toggle(item.name)">
         <span>导入时预选「{{ item.name }}」</span>
         <small>{{ item.preselected ? '已预选' : '首次设置' }}</small>
       </label>

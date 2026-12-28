@@ -212,7 +212,9 @@ export function validateExits(data: Record<string, unknown>, client: Client) {
       return node
     } catch (error) {
       if (!extras.length) throw error
-      throw new Error('落地 ' + (index + 1) + ' · ' + (error as Error).message)
+      const name = (input as { name?: unknown } | null)?.name
+      const label = (typeof name === 'string' && name.trim()) || '落地 ' + (index + 1)
+      throw new Error(label + ' · ' + (error as Error).message)
     }
   })
   return nodes

@@ -12,7 +12,7 @@
 
 ## 工作台如何运作
 
-工作台根据订阅和分流设置生成配置，由手机或电脑上的代理客户端联网。例如，让 OpenAI 走落地 1、Claude 走落地 2。切换中转后，两个服务仍各用指定的落地。某条链连接失败时，该服务的请求会被阻断。
+工作台根据订阅和分流设置生成配置，由手机或电脑上的代理客户端联网。例如，让 OpenAI 走美国住宅 A、Claude 走美国住宅 B。切换中转后，两个服务仍各用指定的落地。某条链连接失败时，该服务的请求会被阻断。
 
 [![ProxyChain Studio 架构总览。浏览器工作台读取订阅和用户设置，生成配置交给代理客户端执行。测试中心支持导出前自检和启用后的联网验证。](docs/images/architecture.png)](docs/images/architecture.png)
 
@@ -65,7 +65,7 @@ reCAPTCHA 与谷歌搜索共用 `www.google.com`，默认不勾选。单独勾�
 <details>
 <summary><strong>如何让 OpenAI 和 Claude 使用不同的出口？</strong></summary>
 
-在第三步填写第一个节点，再点「添加落地」填入第二个节点。第四步选中 OpenAI 和 Claude，在「为服务指定落地」中分别选择落地 1 和落地 2。右侧链路预览会同步列出绑定关系。「载入示例」可以直接体验这组设置。
+在第三步填写第一个节点，再点「添加落地」填入第二个节点。第四步选中 OpenAI 和 Claude，在「为服务指定落地」中分别选择对应的节点名称。右侧链路预览会同步列出绑定关系。「载入示例」可以直接体验这组设置。
 
 同一域名只能绑定一个落地，子域名可单独指定更具体的规则。各落地共享中转策略，Mihomo 和 Clash Verge 的保护域名 DoH 请求随对应落地转发。移除节点前，先调整绑定到它的服务和域名。
 
@@ -154,8 +154,8 @@ reCAPTCHA 与谷歌搜索共用 `www.google.com`，默认不勾选。单独勾�
 
 | 测试目标 | 预计结果 |
 | --- | --- |
-| `api.openai.com` · TCP | 落地 1 |
-| `api.anthropic.com` · TCP | 落地 2 |
+| `api.openai.com` · TCP | 美国住宅 A |
+| `api.anthropic.com` · TCP | 美国住宅 B |
 | `chatgpt.com` · UDP | 阻断请求 |
 | `git.corp.example` | 内网直连 |
 | `mail.google.com` | 沿用原订阅规则 |

@@ -220,7 +220,7 @@ async function useFile(action: 'copy' | 'download' | 'share') {
 .instructions { padding: 16px; background: var(--soft); border-radius: 10px }
 .instructions ol { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: var(--secondary) }
 .instructions li + li { margin-top: 6px }
-.probe-link { margin-top: 9px }
+.probe-link { overflow-wrap: anywhere; margin-top: 9px }
 @container (max-width: 420px) {
   .mode-tabs svg { display: none }
   .mode-tabs button { font-size: 12px; padding-inline: 2px }

@@ -5,7 +5,7 @@ import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
 import ServiceIcon from './ServiceIcon.vue'
 import ServicePicker from './ServicePicker.vue'
-import { active, egressAssignment, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
+import { active, egressAssignment, exitIds, exitLabel, exits, fields, lanRanges, plan, rocket, serviceGroups } from '../studio'
 
 const showDomains = ref(false)
 const lan = ref<HTMLDetailsElement>()
@@ -48,14 +48,14 @@ watchPostEffect(() => {
     <div v-if="exits.length > 1 && serviceGroups.length" class="assignments">
       <div class="line wrap">
         <b>为服务指定落地</b>
-        <small>默认落地 1，故障时不切换出口</small>
+        <small>默认使用 {{ exitLabel(1) }}，故障时不切换出口</small>
       </div>
       <label v-for="item in serviceGroups" :key="item.name" class="assignment">
         <ServiceIcon :name="item.name"/>
         <span>{{ item.name }}</span>
-        <select :aria-label="item.name + ' 使用的落地'" :value="active.serviceTargets[item.name] ?? 1"
-          @change="active.serviceTargets[item.name] = Number(($event.target as HTMLSelectElement).value)">
-          <option v-for="(_,i) in exits" :key="i" :value="i+1">{{ exitLabel(i+1) }}</option>
+        <select :aria-label="item.name + ' 使用的落地'" :value="active.serviceTargets[item.name] ?? exitIds[0]"
+          @change="active.serviceTargets[item.name] = ($event.target as HTMLSelectElement).value">
+          <option v-for="(id, i) in exitIds" :key="id" :value="id">{{ exitLabel(i + 1) }}</option>
         </select>
       </label>
     </div>
@@ -69,12 +69,12 @@ watchPostEffect(() => {
       <div :class="{ 'custom-grid': exits.length > 1 }">
         <label><span v-if="exits.length > 1">{{ exitLabel(1) }}</span>
           <textarea v-model="active.customDomains" rows="2" spellcheck="false" autocapitalize="off"
-            :aria-label="exits.length > 1 ? '落地 1 自定义域名' : '自定义保护域名'"
+            :aria-label="exits.length > 1 ? exitLabel(1) + ' 自定义域名' : '自定义保护域名'"
             :aria-invalid="!protectedDomains || !plan.aiDomains.length" placeholder="每行一个域名或网址，自动包含子域名"></textarea>
         </label>
-        <label v-for="(item,i) in active.additional" :key="i">{{ exitLabel(i+2) }}
+        <label v-for="(item, i) in active.additional" :key="item.id">{{ exitLabel(i + 2) }}
           <textarea v-model="item.domains" rows="2" spellcheck="false" autocapitalize="off"
-            :aria-label="'落地 ' + (i+2) + ' 自定义域名'" placeholder="可选，每行一个域名或网址"></textarea>
+            :aria-label="exitLabel(i + 2) + ' 自定义域名'" placeholder="可选，每行一个域名或网址"></textarea>
         </label>
       </div>
       <div v-if="showDomains && protectedDomains?.length" class="domains" role="region" tabindex="0" aria-label="全部保护域名">
@@ -89,8 +89,8 @@ watchPostEffect(() => {
       <template v-if="active.testEgress">
         <label class="probe-assignment">
           <span>{{ egressAssignment.host }}<small>查看公网 IP 与网站分流结果</small></span>
-          <select aria-label="ip.net.coffee 使用的落地" v-model.number="active.testExit" :disabled="exits.length === 1">
-            <option v-for="(_, j) in exits" :key="j" :value="j+1">{{ exitLabel(j+1) }}</option>
+          <select aria-label="ip.net.coffee 使用的落地" v-model="active.testExit" :disabled="exits.length === 1">
+            <option v-for="(id, i) in exitIds" :key="id" :value="id">{{ exitLabel(i + 1) }}</option>
           </select>
         </label>
         <p class="hint">修改验证网站使用的落地后，请重新生成并启用配置。</p>
@@ -154,12 +154,11 @@ watchPostEffect(() => {
 
 <style scoped>
 .routing { container-type: inline-size; min-width: 0 }
-.assignments { display: grid; gap: 10px; padding: 15px; background: var(--soft); border-radius: 12px }
+.assignments { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: 10px; padding: 15px; background: var(--soft); border-radius: 12px }
 .probe-assignment { display: grid; grid-template-columns: 1fr minmax(0, 55%); align-items: center; gap: 8px }
 .probe-assignment small { display: block; font-size: 11px; font-weight: 400; overflow-wrap: anywhere }
-.probe-assignment select { height: 36px; font-size: 13px }
+.probe-assignment select, .assignment select { height: 36px; font-size: 13px; text-overflow: ellipsis }
 .assignment { display: grid; grid-template-columns: auto 1fr minmax(0, 55%); align-items: center }
-.assignment select { height: 36px; font-size: 13px; text-overflow: ellipsis }
 .custom-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; overflow-wrap: anywhere }
 .test-route { flex-direction: row; align-items: start; gap: 9px; cursor: pointer }
 .test-route input { width: 16px; height: 16px; accent-color: var(--accent); margin: 2px 0; flex-shrink: 0 }

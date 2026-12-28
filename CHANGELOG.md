@@ -1,5 +1,12 @@
 # 更新记录
 
+## [0.4.1] - 2026-12-28
+
+### 修复
+
+- 落地标签、服务分流、自定义域名、链路预览、分流模拟和出口 IP 核对显示用户填写的节点名称，名称中包含 IP 地址时也会完整显示。
+- 工作台按节点 ID 绑定服务和验证网站。修改名称或删除其他节点后，原来的分流仍指向同一节点。
+
 ## [0.4.0] - 2026-12-27
 
 ### 新增
@@ -89,6 +96,8 @@
 
 小火箭需要在设备上绑定中转组。固定落地节点后，实际公网 IP 仍取决于服务商。
 
+[0.4.1]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.4.1
+[0.4.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.4.0
 [0.3.2]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.2
 [0.3.1]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.0
