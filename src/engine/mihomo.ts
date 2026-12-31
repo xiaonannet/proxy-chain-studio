@@ -11,6 +11,10 @@ type Stamp = {
   directFollow?: boolean | null
   sniffer?: unknown
   sources: string[]
+  fakeIpFilterAdded?: string[]
+  fakeIpFilterWasAbsent?: boolean
+  hostMappings?: Record<string, unknown>
+  hostsWereAbsent?: boolean
 }
 
 export const subscriptionNoticePattern = '剩余|剩餘|到期|过期|過期|官网|官網|套餐|重置|订阅|訂閱|有效期|流量(?:剩余|剩餘|已用|用尽|查询|超出|不足|统计|更新)|流量\\s*[:：]\\s*\\d+(?:\\.\\d+)?\\s*(?:[KMGT]i?B|%)|^\\s*流量\\s*$|traffic remaining|expire|reset in'
@@ -91,7 +95,48 @@ function selectRelays(plan: RelayFilter, proxies: Entry[], providers: Entry, exc
   return { nodes, use, excluded, endpoints, ipv6Aliases, privateHost, eligible }
 }
 
-function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry {
+function mergeFakeIpRealDomains(dns: Entry, domains: string[], strict: boolean) {
+  if (!domains.length) return []
+  const mode = String(dns['fake-ip-filter-mode'] ?? 'blacklist').toLowerCase()
+  const current = dns['fake-ip-filter']
+  if (current !== undefined && !Array.isArray(current)) {
+    if (strict) throw new Error('Fake-IP 过滤列表格式无效，无法安全添加真 IP 域名。')
+    return []
+  }
+  const entries = (current ?? []) as unknown[]
+  if (!entries.every(entry => typeof entry === 'string')) {
+    if (strict) throw new Error('Fake-IP 过滤列表包含不支持的项目，无法安全添加真 IP 域名。')
+    return []
+  }
+  if (mode === 'whitelist') {
+    const overlaps = domains.some(domain => entries.some(entry => {
+      const value = String(entry).trim().toLowerCase()
+      if (/^(?:geosite|rule-set):/.test(value) || value.includes('*')) return true
+      const suffix = value.replace(/^[+*.]+/, '').replace(/\.$/, '')
+      return suffix && (domain === suffix || domain.endsWith('.' + suffix) || suffix.endsWith('.' + domain))
+    }))
+    if (overlaps && strict) {
+      throw new Error('当前订阅使用 Fake-IP 白名单，且已有规则覆盖真 IP 域名。请将该订阅切换为 blacklist 或 rule 模式后再启用此配置。')
+    }
+    return []
+  }
+  const additions = mode === 'rule'
+    ? domains.map(domain => 'DOMAIN-SUFFIX,' + domain + ',real-ip')
+    : mode === 'blacklist'
+      ? domains.map(domain => '+.' + domain)
+      : []
+  if (!additions.length && strict) throw new Error('当前订阅使用了未知的 Fake-IP 过滤模式。')
+  const added = additions.filter(entry => !entries.includes(entry))
+  if (added.length) {
+    dns['fake-ip-filter'] = mode === 'rule' ? [...added, ...entries] : [...entries, ...added]
+  }
+  return added
+}
+
+function applyPlan(
+  config: Entry, plan: Plan, pick: typeof selectRelays,
+  mergeFakeIpFilters: typeof mergeFakeIpRealDomains,
+): Entry {
   function record(value: unknown): Entry {
     if (value == null) return {}
     if (typeof value !== 'object' || Array.isArray(value)) throw new Error('配置中存在无效的映射项')
@@ -136,6 +181,26 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     for (const [key, value] of Object.entries(record(previous.policy))) {
       if (value === null) delete policy[key]
       else policy[key] = value
+    }
+    if (previous.fakeIpFilterAdded?.length && Array.isArray(dns['fake-ip-filter'])) {
+      const added = new Set(previous.fakeIpFilterAdded)
+      const filter = dns['fake-ip-filter'].filter(entry => !added.has(String(entry)))
+      if (previous.fakeIpFilterWasAbsent && !filter.length) delete dns['fake-ip-filter']
+      else dns['fake-ip-filter'] = filter
+    }
+    if (previous.hostMappings) {
+      const hosts = { ...record(config.hosts) }
+      for (const [name, original] of Object.entries(previous.hostMappings)) {
+        for (const key of Object.keys(hosts)) {
+          if (key.toLowerCase() === name) delete hosts[key]
+        }
+        if (original !== null) {
+          const saved = record(original)
+          if (typeof saved.key === 'string') hosts[saved.key] = saved.value
+        }
+      }
+      if (previous.hostsWereAbsent && !Object.keys(hosts).length) delete config.hosts
+      else config.hosts = hosts
     }
     if (previous.directFollow === null) delete dns['direct-nameserver-follow-policy']
     else if (previous.directFollow !== undefined) dns['direct-nameserver-follow-policy'] = previous.directFollow
@@ -292,9 +357,13 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
 
   // Keep existing fake-IP mode and filters, including RULE-SET entries. Route
   // only the selected domains' DNS requests through their configured resolvers.
-  const overrides: Record<string, string> = {}
-  if (plan.intranetDns) {
-    for (const host of plan.intranetDomains) overrides['+.' + host] = plan.intranetDns
+  const overrides: Entry = {}
+  const dnsPolicies = plan.dnsPolicies ?? (
+    plan.intranetDns ? [{ domains: plan.intranetDomains, servers: [plan.intranetDns] }] : []
+  )
+  for (const item of dnsPolicies) {
+    const servers: unknown = item.servers.length === 1 ? item.servers[0] : item.servers
+    for (const host of item.domains) overrides['+.' + host] = servers
   }
   if (plan.aiDns) {
     for (const { host, target } of routes) {
@@ -338,12 +407,39 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
     dns.nameserver ??= ['system']
     dns['nameserver-policy'] = { ...overrides, ...retained }
     if (plan.aiDns) dns['proxy-server-nameserver'] ??= ['system']
-    if (plan.intranetDns && plan.intranetDomains.length && dns['direct-nameserver']) {
+    const directDnsDomains = new Set(plan.intranetDomains)
+    const hasDirectDnsPolicy = dnsPolicies.some(item => item.domains.some(host => directDnsDomains.has(host)))
+    if (hasDirectDnsPolicy && dns['direct-nameserver']) {
       nextStamp.directFollow = (dns['direct-nameserver-follow-policy'] as boolean | undefined) ?? null
       dns['direct-nameserver-follow-policy'] = true
     }
-    config.dns = dns
   }
+  if (plan.fakeIpRealDomains?.length) {
+    nextStamp.fakeIpFilterWasAbsent = dns['fake-ip-filter'] === undefined
+    nextStamp.fakeIpFilterAdded = mergeFakeIpFilters(dns, plan.fakeIpRealDomains, true)
+    dns.enable = true
+  }
+  if (plan.hostMappings?.length) {
+    const hosts = { ...record(config.hosts) }
+    nextStamp.hostsWereAbsent = config.hosts === undefined
+    const managedHosts: Entry = Object.create(null)
+    for (const mapping of plan.hostMappings) {
+      const matchingKey = Object.keys(hosts).find(key => key.toLowerCase() === mapping.host)
+      managedHosts[mapping.host] = matchingKey === undefined
+        ? null : { key: matchingKey, value: hosts[matchingKey] }
+      for (const key of Object.keys(hosts)) {
+        if (key.toLowerCase() === mapping.host) delete hosts[key]
+      }
+      hosts[mapping.host] = mapping.addresses.length === 1 ? mapping.addresses[0] : mapping.addresses
+    }
+    nextStamp.hostMappings = managedHosts
+    config.hosts = hosts
+  }
+  if (Object.keys(overrides).length || plan.fakeIpRealDomains?.length) {
+    dns.enable = true
+    dns.nameserver ??= ['system']
+  }
+  config.dns = dns
 
   // Apps that resolve names themselves connect by IP and would miss every domain
   // rule. Recover the name from the handshake, keeping an active sniffer's options.
@@ -379,8 +475,11 @@ function applyPlan(config: Entry, plan: Plan, pick: typeof selectRelays): Entry 
 
 // Clash Verge Rev keeps the original profile when a script throws, which would
 // carry protected domains. Return a valid config that only reaches the direct list.
-function blockTraffic(config: unknown, plan: Plan): Entry {
-  const blocked: Entry = { ...(config as Entry) }
+function blockTraffic(
+  config: unknown, plan: Plan, mergeFakeIpFilters: typeof mergeFakeIpRealDomains,
+): Entry {
+  const source = config && typeof config === 'object' && !Array.isArray(config) ? config as Entry : {}
+  const blocked: Entry = { ...source }
   for (const key of [
     'proxies', 'proxy-providers', 'rule-providers', 'sub-rules', 'sniffer', 'tunnels', 'listeners',
     'ss-config', 'vmess-config', 'tuic-server', 'iptables', 'x-proxy-chain-studio',
@@ -394,7 +493,38 @@ function blockTraffic(config: unknown, plan: Plan): Entry {
       (cidr.includes(':') ? 'IP-CIDR6,' : 'IP-CIDR,') + cidr + ',DIRECT,no-resolve'),
     'MATCH,' + group,
   ]
-  blocked.dns = { enable: true, 'enhanced-mode': 'fake-ip', nameserver: [plan.intranetDns || 'system'] }
+  const dns = source.dns && typeof source.dns === 'object' && !Array.isArray(source.dns)
+    ? { ...(source.dns as Entry) } : {}
+  dns.enable = true
+  dns['enhanced-mode'] ??= 'fake-ip'
+  const policy = dns['nameserver-policy'] && typeof dns['nameserver-policy'] === 'object'
+    && !Array.isArray(dns['nameserver-policy']) ? { ...(dns['nameserver-policy'] as Entry) } : {}
+  const dnsPolicies = plan.dnsPolicies ?? (
+    plan.intranetDns ? [{ domains: plan.intranetDomains, servers: [plan.intranetDns] }] : []
+  )
+  const directPolicy = dnsPolicies.find(item =>
+    item.domains.some(host => plan.intranetDomains.includes(host)))
+  const defaultServers = directPolicy?.servers
+  dns.nameserver = defaultServers?.length ? [...defaultServers] : [plan.intranetDns || 'system']
+  for (const item of dnsPolicies) {
+    const servers = item.servers.length === 1 ? item.servers[0] : item.servers
+    for (const host of item.domains) policy['+.' + host] = servers
+  }
+  for (const host of plan.aiDomains) policy['+.' + host] = 'rcode://refused'
+  dns['nameserver-policy'] = policy
+  mergeFakeIpFilters(dns, plan.fakeIpRealDomains ?? [], false)
+  blocked.dns = dns
+  if (plan.hostMappings?.length) {
+    const hosts = source.hosts && typeof source.hosts === 'object' && !Array.isArray(source.hosts)
+      ? { ...(source.hosts as Entry) } : {}
+    for (const mapping of plan.hostMappings) {
+      for (const key of Object.keys(hosts)) {
+        if (key.toLowerCase() === mapping.host) delete hosts[key]
+      }
+      hosts[mapping.host] = mapping.addresses.length === 1 ? mapping.addresses[0] : mapping.addresses
+    }
+    blocked.hosts = hosts
+  }
   return blocked
 }
 
@@ -409,15 +539,17 @@ export function vergeScript(plan: Plan): string {
     '',
     'const configure = ' + applyPlan.toString() + ';',
     '',
+    'const mergeFakeIpFilters = ' + mergeFakeIpRealDomains.toString() + ';',
+    '',
     'const block = ' + blockTraffic.toString() + ';',
     '',
     'function main(config) {',
     '  try {',
-    '    return configure(config, pcsPlan, pickRelays);',
+    '    return configure(config, pcsPlan, pickRelays, mergeFakeIpFilters);',
     '  } catch (error) {',
     '    // 客户端会在脚本报错时改用原配置，因此这里直接阻断，避免保护域名走错出口。',
     '    if (typeof console !== "undefined") console.error("ProxyChain Studio 生成失败，已阻断代理流量。" + error);',
-    '    return block(config, pcsPlan);',
+    '    return block(config, pcsPlan, mergeFakeIpFilters);',
     '  }',
     '}',
     '',
@@ -451,5 +583,5 @@ export function mihomoCandidates(plan: RelayFilter, original: string | Entry) {
 }
 
 export function mihomoYaml(plan: Plan, original: string): string {
-  return stringify(applyPlan(parseConfig(original), plan, selectRelays), { lineWidth: 0 })
+  return stringify(applyPlan(parseConfig(original), plan, selectRelays, mergeFakeIpRealDomains), { lineWidth: 0 })
 }

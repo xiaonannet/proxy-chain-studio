@@ -20,6 +20,55 @@ describe('imported plans', () => {
     expect(actual).toEqual({ ...plan, aiDomains: ['ai.test', 'xn--fsqu00a.xn--0zwm56d'] })
   })
 
+  it('normalizes DNS policy groups, multiple resolvers, real-IP filters and host mappings', () => {
+    const actual = validatePlan({
+      ...plan,
+      dnsPolicies: [
+        { domains: ['+.Corp.Example.', 'corp.example'], servers: ['10.0.0.53#DIRECT', 'https://dns.example/dns-query#DIRECT'] },
+        { domains: ['api.other.example'], servers: ['system'] },
+        { domains: [], servers: [] },
+      ],
+      fakeIpRealDomains: ['+.Corp.Example.', 'corp.example'],
+      hostMappingLines: ['API.Corp.Example = 10.1.2.3', 'api.corp.example: 10.1.2.4'],
+    }, 'verge')
+    expect(actual.dnsPolicies).toEqual([
+      { domains: ['corp.example'], servers: ['10.0.0.53#DIRECT', 'https://dns.example/dns-query#DIRECT'] },
+      { domains: ['api.other.example'], servers: ['system'] },
+    ])
+    expect(actual.fakeIpRealDomains).toEqual(['corp.example'])
+    expect(actual.hostMappings).toEqual([{ host: 'api.corp.example', addresses: ['10.1.2.3', '10.1.2.4'] }])
+  })
+
+  it('keeps legacy single-resolver plans and rejects ambiguous DNS or host mappings', () => {
+    expect(validatePlan(plan, 'verge')).toEqual(plan)
+    for (const dnsPolicies of [
+      [{ domains: ['corp.example'], servers: ['10.0.0.53'] }, { domains: ['corp.example'], servers: ['10.0.0.54'] }],
+      [{ domains: ['corp.example'], servers: ['dns.example'] }],
+      [{ domains: ['corp.example'], servers: [] }],
+    ]) {
+      expect(() => validatePlan({ ...plan, dnsPolicies }, 'verge')).toThrow()
+    }
+    for (const hostMappingLines of [
+      ['corp.example = dns.example'],
+      ['com = 10.0.0.1'],
+      ['corp.example = 10.0.0.1:53'],
+      ['not a mapping'],
+    ]) {
+      expect(() => validatePlan({ ...plan, hostMappingLines }, 'verge')).toThrow(/Host/)
+    }
+  })
+
+  it('rejects DNS features that Shadowrocket cannot represent', () => {
+    expect(() => validatePlan({
+      ...plan,
+      dnsPolicies: [{ domains: ['lan.test'], servers: ['10.0.0.53', '10.0.0.54'] }],
+    }, 'shadowrocket')).toThrow(/仅支持 Clash Verge 与 Mihomo/)
+    expect(() => validatePlan({
+      ...plan,
+      hostMappingLines: ['host.lan = 10.0.0.1'],
+    }, 'shadowrocket')).toThrow(/仅支持 Clash Verge 与 Mihomo/)
+  })
+
   it('uses only the on-device alias for Shadowrocket', () => {
     const result = validatePlan({ ...plan, exit: { name: '设备落地', password: 'private' } }, 'shadowrocket')
     expect(result.exit).toEqual({ name: '设备落地', type: 'socks5', server: '', port: 0, username: '', password: '' })

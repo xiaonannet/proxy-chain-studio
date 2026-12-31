@@ -179,6 +179,133 @@ function localDns(value: string) {
   return ip
 }
 
+function scopedDomain(value: string, label: string) {
+  try {
+    return intranetDomain(value)
+  } catch (error) {
+    throw new Error(label + '：' + (error as Error).message)
+  }
+}
+
+function nameserver(value: unknown) {
+  const input = field(value, 'DNS 服务器').trim()
+  if (input === 'system') return input
+  const message = 'DNS 服务器请填写 IP、system，或 UDP、TCP、DoT、DoH、DoQ 地址。'
+  const fragment = input.lastIndexOf('#')
+  const address = fragment < 0 ? input : input.slice(0, fragment)
+  const proxy = fragment < 0 ? '' : input.slice(fragment + 1).trim()
+  if (!address || (fragment >= 0 && (!proxy || /[\s,;#]/.test(proxy)))) throw new Error(message)
+  if (!address.includes('://')) {
+    const ip = host(address, message)
+    if (!isIp(ip)) throw new Error(message)
+    return ip + (proxy ? '#' + proxy : '')
+  }
+  const match = /^([a-z][a-z\d+.-]*):\/\//i.exec(address)
+  if (!match || !['udp', 'tcp', 'tls', 'https', 'quic', 'h3'].includes(match[1]!.toLowerCase())) {
+    throw new Error(message)
+  }
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    throw new Error(message)
+  }
+  if (!url.hostname || url.username || url.password || url.port === '0') throw new Error(message)
+  host(url.hostname.replace(/^\[|\]$/g, ''), message)
+  return address + (proxy ? '#' + proxy : '')
+}
+
+function dnsPolicies(value: unknown) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new Error('请检查 DNS 策略列表。')
+  const assigned = new Set<string>()
+  const result: NonNullable<Plan['dnsPolicies']> = []
+  for (const entry of value) {
+    const item = record(entry)
+    const domains = list(item.domains, 'DNS 匹配域名', value => scopedDomain(value, 'DNS 策略域名'))
+    const servers = list(item.servers, 'DNS 服务器', nameserver)
+    if (!domains.length && !servers.length) continue
+    if (!domains.length || !servers.length) {
+      throw new Error('DNS 策略需要同时填写匹配域名和至少一个 DNS 服务器。')
+    }
+    for (const name of domains) {
+      if (assigned.has(name)) throw new Error('DNS 域名 ' + name + ' 被多个策略重复配置。')
+      assigned.add(name)
+    }
+    result.push({ domains, servers })
+  }
+  return result
+}
+
+function fakeIpRealDomains(value: unknown) {
+  if (value === undefined) return undefined
+  return list(value, 'Fake-IP 真 IP 域名', value => scopedDomain(value, 'Fake-IP 域名'))
+}
+
+function hostAddress(value: unknown) {
+  const message = 'Host 映射地址请填写 IPv4 或 IPv6 地址，不含端口。'
+  const ip = host(field(value, 'Host 映射地址').trim(), message)
+  if (!isIp(ip)) throw new Error(message)
+  return ip
+}
+
+function hostMappingLines(value: unknown) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new Error('Host 映射需要使用逐行列表。')
+  const result: { host: string; addresses: string[] }[] = []
+  for (const entry of value) {
+    const line = field(entry, 'Host 映射').trim()
+    if (!line) continue
+    const match = /^([^=,\s:]+)\s*(?:=|:|,|\s)\s*(.+)$/.exec(line)
+    if (!match) throw new Error('Host 映射请使用「域名 = IP」格式，每行一条。')
+    const name = scopedDomain(match[1]!, 'Host 映射域名')
+    const addresses = [...new Set(match[2]!.split(/[,\s]+/).map(hostAddress))]
+    const existing = result.find(item => item.host === name)
+    if (existing) existing.addresses = [...new Set([...existing.addresses, ...addresses])]
+    else result.push({ host: name, addresses })
+  }
+  return result
+}
+
+function normalizeHostMappings(value: unknown) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new Error('Host 映射列表格式错误。')
+  const lines: string[] = []
+  for (const entry of value) {
+    const item = record(entry)
+    if (!Array.isArray(item.addresses)) throw new Error('Host 映射地址需要使用列表格式。')
+    const name = field(item.host, 'Host 域名')
+    for (const address of item.addresses) lines.push(name + ' = ' + field(address, 'Host 地址'))
+  }
+  return hostMappingLines(lines)
+}
+
+function dnsSettings(data: Record<string, unknown>, client: Client, intranetDomains: string[]) {
+  const policies = dnsPolicies(data.dnsPolicies)
+  const realDomains = fakeIpRealDomains(data.fakeIpRealDomains)
+  const hosts = normalizeHostMappings(data.hostMappings)
+  const draftHosts = hostMappingLines(data.hostMappingLines)
+  const mergedHosts = [...(hosts ?? [])]
+  for (const item of draftHosts) {
+    const existing = mergedHosts.find(entry => entry.host === item.host)
+    if (existing) existing.addresses = [...new Set([...existing.addresses, ...item.addresses])]
+    else mergedHosts.push(item)
+  }
+  const hasAdvancedSettings = !!(
+    (policies && policies.some(item =>
+      item.domains.length > 0 && (item.domains.some(name => !intranetDomains.includes(name)) || item.servers.length > 1)))
+    || realDomains?.length || mergedHosts.length
+  )
+  if (client === 'shadowrocket' && hasAdvancedSettings) {
+    throw new Error('多 DNS 策略、Fake-IP 过滤和精确 Host 映射仅支持 Clash Verge 与 Mihomo。')
+  }
+  return {
+    ...(policies ? { dnsPolicies: policies } : {}),
+    ...(realDomains ? { fakeIpRealDomains: realDomains } : {}),
+    ...(mergedHosts.length ? { hostMappings: mergedHosts } : {}),
+  }
+}
+
 export function exitNode(input: unknown, client: Client): Plan['exit'] {
   const node = record(input)
   const name = nodeName(field(node.name, '落地名称').trim())
@@ -282,11 +409,21 @@ export function validateRouting(data: Record<string, unknown>) {
   }
 }
 
+export function validateDnsSettings(data: Record<string, unknown>, client: Client) {
+  const routing = validateRouting(data)
+  return dnsSettings(data, client, routing.intranetDomains)
+}
+
 // Rebuild the entire plan from known fields, including when decoding a QR payload.
 export function validatePlan(input: unknown, client: Client): Plan {
   const data = record(input)
   const [exit, ...extraExits] = validateExits(data, client)
-  return { exit, ...(extraExits.length ? { extraExits } : {}), ...validateRelays(data), ...validateRouting(data) }
+  const routing = validateRouting(data)
+  const dns = validateDnsSettings(data, client)
+  return {
+    exit, ...(extraExits.length ? { extraExits } : {}),
+    ...validateRelays(data), ...routing, ...dns,
+  }
 }
 
 export function parseProxyUrl(text: string): Plan['exit'] {
