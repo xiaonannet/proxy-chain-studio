@@ -162,6 +162,26 @@ describe('compact Mihomo transfer', () => {
     await expect(readTransfer(encryptedFixture(data, code), code)).rejects.toThrow('二维码')
   })
 
+  it('round-trips reusable DNS policies, real-IP filters and exact host mappings', async () => {
+    const configured = {
+      ...plan,
+      dnsPolicies: [
+        { domains: ['corp.test'], servers: ['10.0.0.53#DIRECT', '10.0.0.54#DIRECT'] },
+        { domains: ['apps.other.test'], servers: ['https://dns.example/query#DIRECT'] },
+      ],
+      fakeIpRealDomains: ['corp.test'],
+      hostMappings: [{ host: 'api.corp.test', addresses: ['10.0.0.8', '10.0.0.9'] }],
+    }
+    const payload: Transfer = { client: 'mihomo', text: mihomoYaml(configured, original) }
+    const { link, code } = await secureTransferLink(payload, page, { plan: configured, original })
+    const data = decryptPacket(new URL(link).hash, code)
+    expect(data.recipe).toBe(1)
+    expect(data.plan.dnsPolicies).toEqual(configured.dnsPolicies)
+    expect(data.plan.fakeIpRealDomains).toEqual(configured.fakeIpRealDomains)
+    expect(data.plan.hostMappings).toEqual(configured.hostMappings)
+    await expect(readTransfer(new URL(link).hash, code)).resolves.toEqual(payload)
+  })
+
   it('rebuilds a full profile from its settings instead of repeating every rule', async () => {
     const profile = '# do-not-transmit\n' + [
       'mixed-port: 7890', 'proxies:', '  - { name: HK, type: socks5, server: 192.0.2.11, port: 1080 }',

@@ -43,6 +43,10 @@ export function blankWorkspace(name: string) {
     // OpenAI and Claude sign-in pages may require a Cloudflare challenge.
     selected: ['OpenAI', 'Claude', 'Gemini', 'Cloudflare 验证'],
     customDomains: '', privateDomains: '', ranges: lanRanges.join('\n'), publicIps: '',
+    privateDnsServers: 'system',
+    additionalDnsPolicies: [] as { id: number; domains: string; servers: string }[],
+    privateFakeIpDomains: '',
+    privateHosts: '',
     plan: {
       exit: newExit('住宅出口'),
       relayMode: 'auto', manualNode: '', relayNames: [], providerNames: [],
@@ -120,6 +124,18 @@ export const plan = computed<Plan>(() => {
     bind([egressHost], w.testExit)
   }
   const [primary, ...extraExits] = exits.value
+  const privateDnsServers = lines(w.privateDnsServers)
+  const dnsPolicies = [
+    ...(rocket.value
+      ? w.plan.intranetDns && splitList(w.privateDomains).length
+        ? [{ domains: splitList(w.privateDomains), servers: [w.plan.intranetDns] }] : []
+      : privateDnsServers.length && splitList(w.privateDomains).length
+        ? [{ domains: splitList(w.privateDomains), servers: privateDnsServers }] : []),
+    ...w.additionalDnsPolicies.map(item => ({
+      domains: splitList(item.domains),
+      servers: lines(item.servers),
+    })),
+  ]
   const shared = {
     ...w.plan,
     exit: primary,
@@ -129,6 +145,10 @@ export const plan = computed<Plan>(() => {
     intranetDomains: splitList(w.privateDomains),
     intranetCidrs: splitList(w.ranges),
     directIps: splitList(w.publicIps),
+    intranetDns: rocket.value ? w.plan.intranetDns : '',
+    dnsPolicies,
+    fakeIpRealDomains: splitList(w.privateFakeIpDomains),
+    hostMappingLines: w.privateHosts.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
   }
   if (!rocket.value) return shared
   return {

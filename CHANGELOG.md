@@ -1,5 +1,18 @@
 # 更新记录
 
+## [0.5.0] - 2026-12-31
+
+### 新增
+
+- 直连名单支持多个 DNS 服务器，可配置 `system`、IP、DoT、DoH、DoQ 及解析器策略组。
+- 支持可重复的域名 DNS 策略，精确 Host 映射，以及 Fake-IP 真 IP 域名列表。
+- 生成的 Clash Verge 脚本和 Mihomo YAML 会保留订阅原有设置，并在重复生成时撤销上次由工作台注入的 DNS、Host 和 Fake-IP 条目。
+
+### 兼容
+
+- 旧方案继续使用 `intranetDns` 单 DNS 配置。
+- 多 DNS、Fake-IP 和精确 Host 设置仅对 Clash Verge Rev 与 Mihomo 生效。Shadowrocket 会明确提示不支持，避免静默丢失配置。
+
 ## [0.4.1] - 2026-12-28
 
 ### 修复
@@ -96,6 +109,7 @@
 
 小火箭需要在设备上绑定中转组。固定落地节点后，实际公网 IP 仍取决于服务商。
 
+[0.5.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.5.0
 [0.4.1]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.4.1
 [0.4.0]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.4.0
 [0.3.2]: https://github.com/xiaonannet/proxy-chain-studio/releases/tag/v0.3.2

@@ -361,6 +361,77 @@ describe('Mihomo and Clash Verge', () => {
     expect(restored.dns['direct-nameserver-follow-policy']).toBeUndefined()
   })
 
+  it('applies reusable multi-DNS, Fake-IP and exact Host settings and restores prior values', () => {
+    const settings: Plan = {
+      ...plan,
+      dnsPolicies: [
+        { domains: ['corp.example'], servers: ['10.0.0.53#DIRECT', '10.0.0.54#DIRECT'] },
+        { domains: ['apps.other.example'], servers: ['https://dns.example/query#DIRECT'] },
+      ],
+      fakeIpRealDomains: ['corp.example', 'apps.other.example'],
+      hostMappings: [{ host: 'api.corp.example', addresses: ['10.1.2.3', '10.1.2.4'] }],
+    }
+    const source = stringify({
+      ...original,
+      hosts: { 'api.corp.example': '192.0.2.8', 'keep.example': '192.0.2.9' },
+      dns: { ...original.dns, 'fake-ip-filter-mode': 'rule' },
+    })
+    const generated = mihomoYaml(settings, source)
+    const output = parse(generated)
+    const run = new Function(vergeScript(settings) + '\nreturn main')()
+    expect(run(parse(source))).toEqual(output)
+    expect(output.dns['nameserver-policy']['+.corp.example']).toEqual([
+      '10.0.0.53#DIRECT', '10.0.0.54#DIRECT',
+    ])
+    expect(output.dns['nameserver-policy']['+.apps.other.example']).toBe('https://dns.example/query#DIRECT')
+    expect(output.dns['fake-ip-filter'].slice(0, 2)).toEqual([
+      'DOMAIN-SUFFIX,corp.example,real-ip',
+      'DOMAIN-SUFFIX,apps.other.example,real-ip',
+    ])
+    expect(output.hosts).toEqual({
+      'api.corp.example': ['10.1.2.3', '10.1.2.4'],
+      'keep.example': '192.0.2.9',
+    })
+    expect(parse(mihomoYaml(settings, generated))).toEqual(output)
+
+    const restored = parse(mihomoYaml(plan, generated))
+    expect(restored.hosts).toEqual({
+      'api.corp.example': '192.0.2.8',
+      'keep.example': '192.0.2.9',
+    })
+    expect(restored.dns['fake-ip-filter']).toEqual(original.dns['fake-ip-filter'])
+    expect(restored.dns['nameserver-policy']['+.corp.example']).toBeUndefined()
+    expect(restored.dns['nameserver-policy']['+.apps.other.example']).toBeUndefined()
+  })
+
+  it('adds real-IP suffixes in blacklist mode and refuses unsafe whitelist overrides', () => {
+    const blacklist = {
+      ...plan, fakeIpRealDomains: ['corp.example'],
+    }
+    const source = stringify({
+      ...original, dns: { ...original.dns, 'fake-ip-filter-mode': 'blacklist' },
+    })
+    const output = parse(mihomoYaml(blacklist, source))
+    expect(output.dns['fake-ip-filter']).toContain('+.corp.example')
+    const whitelist = stringify({
+      ...original,
+      dns: {
+        ...original.dns,
+        'fake-ip-filter-mode': 'whitelist',
+        'fake-ip-filter': ['+.corp.example'],
+      },
+    })
+    const blockedLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = new Function(vergeScript(blacklist) + '\nreturn main')()
+      const failedClosed = run(parse(whitelist))
+      expect(failedClosed.rules.at(-1)).toBe('MATCH,PCS · 生成失败已阻断')
+      expect(blockedLog).toHaveBeenCalled()
+    } finally {
+      blockedLog.mockRestore()
+    }
+  })
+
   it('runs the self-contained JS with escaped credentials and matches YAML semantics', () => {
     const exit = { ...plan.exit, password: '"\n){}; // \\ `\u2028#' }
     const custom: Plan = { ...plan, exit: { ...exit, type: 'https' } }
