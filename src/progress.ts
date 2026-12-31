@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import type { Client } from './engine/model'
-import { routes, validateExits, validateRelays, validateRouting } from './engine/inputs'
+import { routes, validateDnsSettings, validateExits, validateRelays } from './engine/inputs'
 import { mihomoCandidates, parseConfig } from './engine/mihomo'
 import { parseSections, checkNodeName, shadowrocketConf } from './engine/shadowrocket'
 import { active, candidates, client, original, plan, rocket } from './studio'
@@ -82,7 +82,9 @@ export const stepErrors = computed(() => {
       }
     }
   })
-  const rules = validationMessage(() => { validateRouting({ ...data }) })
+  const rules = validationMessage(() => {
+    validateDnsSettings({ ...data }, client.value)
+  })
   const errors = [sourceInfo.value.error, relay, exit, rules, '']
   if (rocket.value && !errors.some(Boolean)) {
     const reason = validationMessage(() => { shadowrocketConf(data, original.value) })

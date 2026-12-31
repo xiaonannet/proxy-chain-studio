@@ -81,6 +81,20 @@ reCAPTCHA 与谷歌搜索共用 `www.google.com`，默认不勾选。单独勾�
 </details>
 
 <details>
+<summary><strong>怎样配置多个公司 DNS、Host 和 Fake-IP？</strong></summary>
+
+展开第四步「直连名单 → DNS 设置」即可配置通用内网解析规则。
+
+- 「直连域名使用的 DNS 服务器」每行填写一个解析器，例如 `10.168.0.103#DIRECT` 和 `10.168.0.102#DIRECT`。也支持 `system`、DoT、DoH、DoQ 及其他 Mihomo DNS 地址。
+- 「其他域名 DNS 策略」可以添加多组域名后缀和解析器。适合把 `corpautohome.com`、`autohome.com.cn`、测试域名和其他私有区域分别交给不同 DNS。
+- 「Fake-IP 真 IP 域名」用于让指定域名返回真实地址，避免内网连接被 Fake-IP 替换。
+- 「精确 Host 映射」每行填写 `host = IP`。同一个主机可以写多个 IP，适合固定服务地址或 DNS 暂时不稳定的场景。
+
+规则会写入 Clash Verge 全局扩展脚本或 Mihomo 配置。再次生成时，工作台只撤销自己上次写入的内容，保留订阅和用户原有的 DNS、Host、Fake-IP 规则。Shadowrocket 不支持这些高级 DNS 设置。
+
+</details>
+
+<details>
 <summary><strong>数据库或服务器只允许白名单 IP 访问，怎样直连？</strong></summary>
 
 在第四步「直连名单 → 直连公网 IP」填写目标地址，例如 `203.0.113.10` 或 `203.0.113.0/24`。流量会从本机真实公网 IP 发出，不经过中转和落地。仅支持 IPv4，网段最宽 `/24`，不需要填写端口。

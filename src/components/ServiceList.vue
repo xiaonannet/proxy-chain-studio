@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watchPostEffect } from 'vue'
-import { ChevronDown, Globe2, Network } from 'lucide-vue-next'
+import { ChevronDown, Globe2, Network, Plus, Trash2 } from 'lucide-vue-next'
 import { validateRouting } from '../engine/inputs'
 import { stepErrors } from '../progress'
 import ServiceIcon from './ServiceIcon.vue'
@@ -26,16 +26,40 @@ const protectedDomains = computed(() => {
   } catch { return null }
 })
 const ruleError = computed(() => stepErrors.value[3])
-const dnsError = computed(() => /DNS|Host/.test(ruleError.value))
+const dnsError = computed(() => /DNS|Host|Fake-IP/i.test(ruleError.value))
 const lanError = computed(() => !dnsError.value && !ruleError.value.includes('落地') && protectedDomains.value !== null && Boolean(ruleError.value) && plan.value.aiDomains.length > 0)
 const cidrError = computed(() => lanError.value && /^(内网直连仅接受|请填写网段|内网网段)/.test(ruleError.value))
 const publicIpError = computed(() => lanError.value && ruleError.value.startsWith('直连公网 IP'))
 const dnsSummary = computed(() => {
   if (rocket.value) return '代理远端解析'
+  const domainCount = active.value.privateDomains.split(/[\s,，;；]+/).filter(Boolean).length
+  const serverCount = active.value.privateDnsServers.split(/[\s,，;；]+/).filter(Boolean).length
+  const policyCount = active.value.additionalDnsPolicies.filter(item =>
+    item.domains.trim() || item.servers.trim()).length + (domainCount && serverCount ? 1 : 0)
+  const hostCount = active.value.privateHosts.split('\n').filter(line => line.trim()).length
+  const fakeIpCount = active.value.privateFakeIpDomains.split(/[\s,，;；]+/).filter(Boolean).length
+  const details = []
+  if (policyCount) details.push(policyCount + ' 组域名策略')
+  if (serverCount) details.push(serverCount + ' 个内网 DNS')
+  if (hostCount) details.push(hostCount + ' 条 Host')
+  if (fakeIpCount) details.push(fakeIpCount + ' 个真 IP 域名')
+  if (details.length) return details.join(' · ')
   if (!fields.value.aiDns) return '沿用原配置'
   try { return 'DoH · ' + new URL(fields.value.aiDns).hostname }
   catch { return '检查 DoH 地址' }
 })
+function addDnsPolicy() {
+  const ids = active.value.additionalDnsPolicies.map(item => item.id)
+  active.value.additionalDnsPolicies.push({
+    id: Math.max(0, ...ids) + 1,
+    domains: '',
+    servers: '',
+  })
+}
+function removeDnsPolicy(id: number) {
+  const index = active.value.additionalDnsPolicies.findIndex(item => item.id === id)
+  if (index >= 0) active.value.additionalDnsPolicies.splice(index, 1)
+}
 watchPostEffect(() => {
   if (lanError.value && lan.value) lan.value.open = true
   if (dnsError.value && dns.value) dns.value.open = true
@@ -138,14 +162,59 @@ watchPostEffect(() => {
             </div>
           </template>
           <p v-else class="hint">小火箭由代理远端解析保护域名，请在客户端核对 DNS 和回退设置。</p>
-          <label>内网域名 DNS
-            <input v-model.trim="fields.intranetDns" placeholder="system 或 DNS 服务器 IP" autocapitalize="off" spellcheck="false"
-              :aria-invalid="dnsError && !/AI DNS/.test(ruleError)">
-          </label>
-          <div class="chips">
-            <button @click="fields.intranetDns = 'system'">系统 DNS</button>
-            <button @click="fields.intranetDns = ''">沿用原配置</button>
-          </div>
+          <template v-if="!rocket">
+            <label>直连域名使用的 DNS 服务器
+              <textarea v-model="active.privateDnsServers" rows="2" spellcheck="false" autocapitalize="off"
+                placeholder="每行一个，例如&#10;10.168.0.103#DIRECT&#10;10.168.0.102#DIRECT"
+                :aria-invalid="dnsError && !/AI DNS/i.test(ruleError)"></textarea>
+            </label>
+            <p class="hint">此列表应用于「直连名单」中的内网域名。支持多个 IP、system 或 Mihomo DNS 地址，可附加 #DIRECT 或策略组名称。留空时沿用订阅 DNS。</p>
+            <div class="line custom">
+              <button class="link" @click="active.privateDnsServers = 'system'">系统 DNS</button>
+              <button class="link" @click="active.privateDnsServers = ''">沿用订阅 DNS</button>
+            </div>
+            <div class="line custom">
+              <b>其他域名 DNS 策略</b>
+              <button class="link" @click="addDnsPolicy"><Plus/>添加策略</button>
+            </div>
+            <div v-for="item in active.additionalDnsPolicies" :key="item.id" class="dns-policy">
+              <div class="pair">
+                <label :for="'dns-policy-domains-' + item.id">匹配域名
+                  <textarea :id="'dns-policy-domains-' + item.id" v-model="item.domains" rows="2"
+                    spellcheck="false" autocapitalize="off" placeholder="每行一个域名后缀"></textarea>
+                </label>
+                <label :for="'dns-policy-servers-' + item.id">DNS 服务器
+                  <textarea :id="'dns-policy-servers-' + item.id" v-model="item.servers" rows="2"
+                    spellcheck="false" autocapitalize="off" placeholder="每行一个解析器"></textarea>
+                </label>
+              </div>
+              <button class="link danger remove-policy" :aria-label="'移除 DNS 策略 ' + (item.id + 1)"
+                @click="removeDnsPolicy(item.id)"><Trash2/>移除策略</button>
+            </div>
+            <label>Fake-IP 真 IP 域名
+              <textarea v-model="active.privateFakeIpDomains" rows="2" spellcheck="false" autocapitalize="off"
+                placeholder="每行一个域名后缀，例如 corp.example"
+                :aria-invalid="dnsError && /Fake-IP/i.test(ruleError)"></textarea>
+            </label>
+            <p class="hint">这些域名使用 DNS 返回的真实地址。未填写时保留订阅的 Fake-IP 规则。</p>
+            <label>精确 Host 映射
+              <textarea v-model="active.privateHosts" rows="3" spellcheck="false" autocapitalize="off"
+                placeholder="每行一条，支持 host = IP、host: IP 或 host IP"
+                :aria-invalid="dnsError && /Host/i.test(ruleError)"></textarea>
+            </label>
+            <p class="hint">精确主机映射优先于 DNS 查询，可填写 IPv4 或 IPv6。留空时不增加映射。</p>
+          </template>
+          <template v-else>
+            <label>内网域名 DNS
+              <input v-model.trim="fields.intranetDns" placeholder="system 或 DNS 服务器 IP"
+                autocapitalize="off" spellcheck="false" :aria-invalid="dnsError">
+            </label>
+            <div class="chips">
+              <button @click="fields.intranetDns = 'system'">系统 DNS</button>
+              <button @click="fields.intranetDns = ''">沿用原配置</button>
+            </div>
+            <p class="hint">多 DNS、Fake-IP 过滤和精确 Host 映射需使用 Clash Verge 或 Mihomo。</p>
+          </template>
         </div>
       </details>
     </div>
@@ -166,6 +235,8 @@ watchPostEffect(() => {
 .custom { flex-wrap: wrap; margin-bottom: 8px }
 .custom svg, summary svg:last-child { width: 15px; height: 15px }
 textarea { display: block }
+.dns-policy { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--border); border-radius: 8px }
+.remove-policy { justify-self: end; min-height: 28px }
 .domains { display: flex; flex-wrap: wrap; gap: 5px; max-height: 155px; overflow: auto; margin-top: 10px }
 .domains span { background: var(--soft); color: var(--secondary); font-size: 12px; padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere }
 .advanced { border-block: 1px solid var(--border) }
